@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -49,6 +49,7 @@ import {
   DEFAULT_EVENT_LOGO,
   EVENT_META,
   fetchAdminRecords,
+  fetchDashboardData,
   isGasConfigured,
   makeDefaultAbbrev,
 } from '../services/presensiApi';
@@ -168,8 +169,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     null
   );
 
-  // Sinkronkan default config saat dashboard berubah
+  // Sinkronkan default config HANYA jika nilai config benar-benar berubah (agar polling data otomatis tidak menimpa ketikan admin)
+  const lastConfigSignatureRef = useRef<string>('');
   useEffect(() => {
+    const signature = JSON.stringify(config);
+    if (signature === lastConfigSignatureRef.current) return;
+    lastConfigSignatureRef.current = signature;
+
     setEditableSessions(config.daftar_sesi_detail.map((s) => ({ ...s })));
     setEditableDepartments(config.daftar_departemen.map((d) => ({ ...d })));
     setTargetLatInput(String(config.target_lat));
@@ -189,30 +195,75 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setOgImageUrlInput(currentOg.startsWith('data:') ? '' : currentOg);
   }, [config]);
 
-  const loadRecords = useCallback(async (pin: string, sesi: string) => {
-    setRecordsLoading(true);
+  const loadRecords = useCallback(async (pin: string, sesi: string, silent = false) => {
+    if (!silent) {
+      setRecordsLoading(true);
+    }
     try {
       const res = await fetchAdminRecords(pin, sesi);
       if (res.ok && res.records) {
         setRecords(res.records);
-      } else if (res.error) {
+      } else if (!silent && res.error) {
         setFeedback({ type: 'error', text: res.error });
       }
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal memuat daftar presensi.',
-      });
+      if (!silent) {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Gagal memuat daftar presensi.',
+        });
+      }
     } finally {
-      setRecordsLoading(false);
+      if (!silent) {
+        setRecordsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (unlockedPin) {
-      void loadRecords(unlockedPin, filterSesi);
+      void loadRecords(unlockedPin, filterSesi, false);
     }
   }, [unlockedPin, filterSesi, loadRecords]);
+
+  // Auto-refresh KHUSUS DATA (bukan hard refresh halaman) setiap 5 detik saat Admin aktif
+  useEffect(() => {
+    if (!unlockedPin) return;
+    let alive = true;
+    let timerId: number | null = null;
+
+    const pollAdminData = async () => {
+      if (!alive) return;
+      try {
+        const freshDashboard = await fetchDashboardData();
+        if (alive) {
+          onDashboardUpdate(freshDashboard);
+        }
+        if (alive && activeTab === 'results') {
+          await loadRecords(unlockedPin, filterSesi, true);
+        }
+      } catch {
+        // Abaikan gangguan sementara agar halaman tetap tenang
+      } finally {
+        if (alive) {
+          timerId = window.setTimeout(() => {
+            void pollAdminData();
+          }, 5000);
+        }
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      void pollAdminData();
+    }, 5000);
+
+    return () => {
+      alive = false;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [unlockedPin, activeTab, filterSesi, onDashboardUpdate, loadRecords]);
 
   // URL publik utama & URL khusus /layar
   const { publicPageUrl, layarPageUrl } = useMemo(() => {
@@ -238,19 +289,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const safeTitle = (eventName || config.nama_kegiatan).replace(/"/g, '&quot;');
     const safeDesc = `Daftar Hadir Peserta • ${EVENT_META.theme} • ${EVENT_META.venue}, ${EVENT_META.dateLabel}.`;
     const cleanBase = publicPageUrl.replace(/\/$/, '');
-    const rawOg = ogImageUrlInput.trim() || config.og_image_url || DEFAULT_EVENT_FLYER;
+    const rawOg = ogImageUrlInput.trim() || config.og_image_url || 'wa-preview.jpg';
+    const isDefaultPng = rawOg === DEFAULT_EVENT_FLYER;
     const safeImage = /^https?:\/\//i.test(rawOg)
       ? rawOg
-      : rawOg.startsWith('data:')
-        ? `${cleanBase}/${DEFAULT_EVENT_FLYER}`
+      : rawOg.startsWith('data:') || isDefaultPng
+        ? `${cleanBase}/wa-preview.jpg`
         : `${cleanBase}/${rawOg.replace(/^\.?\//, '')}`;
 
-    return `<!-- Open Graph / Preview Link WhatsApp (file terpisah dari Logo, rasio ukuran asli gambar) -->
+    return `<!-- Open Graph / Preview Link WhatsApp (<300KB JPEG agar tampil di WhatsApp) -->
+<meta property="og:site_name" content="${safeTitle}" />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="${publicPageUrl}" />
 <meta property="og:title" content="${safeTitle}" />
 <meta property="og:description" content="${safeDesc}" />
 <meta property="og:image" content="${safeImage}" />
+<meta property="og:image:secure_url" content="${safeImage}" />
+<meta property="og:image:type" content="image/jpeg" />
+<meta property="og:image:width" content="800" />
+<meta property="og:image:height" content="1000" />
+<meta itemprop="image" content="${safeImage}" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${safeTitle}" />
 <meta name="twitter:description" content="${safeDesc}" />

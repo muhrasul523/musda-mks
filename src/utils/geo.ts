@@ -24,17 +24,20 @@ export function calculateHaversineMeters(
 }
 
 /**
- * Format jarak otomatis:
- * - < 1000 meter  -> "XX m"
- * - >= 1000 meter -> "X,XX km (X.XXX meter)"
+ * Format jarak otomatis (standar Indonesia):
+ * - < 1000 meter  -> "450 m"
+ * - >= 1000 meter -> "7,45 km (7.450 m)"
  */
 export function formatDistanceId(meters: number): string {
   const rounded = Math.max(0, Math.round(meters));
   if (rounded < 1000) {
     return `${rounded.toLocaleString('id-ID')} m`;
   }
-  const km = (rounded / 1000).toFixed(2).replace('.', ',');
-  return `${km} km (${rounded.toLocaleString('id-ID')} meter)`;
+  const kmFormatted = new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(rounded / 1000);
+  return `${kmFormatted} km (${rounded.toLocaleString('id-ID')} m)`;
 }
 
 /**

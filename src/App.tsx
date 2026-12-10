@@ -96,14 +96,8 @@ function PresensiAppShell() {
     }
   }, []);
 
-  // Pembaruan ringan setiap 15 detik di halaman peserta
-  useEffect(() => {
-    if (route !== 'participant') return;
-    const timer = window.setInterval(() => {
-      void loadDashboard(false);
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [route, loadDashboard]);
+  // Catatan: Halaman peserta TIDAK boleh auto-refresh otomatis agar pengisian form tidak terganggu.
+  // Pembaruan data otomatis (hanya data, bukan hard refresh) berjalan khusus di /admin dan /layar.
 
   // Sinkronisasi title halaman & favicon (terpisah dari gambar preview link WA)
   useEffect(() => {

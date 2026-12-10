@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -118,10 +118,15 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isDuplicateReceipt, setIsDuplicateReceipt] = useState(false);
 
-  // Sinkronkan identitas tersimpan di HP (jika peserta pernah hadir dari HP ini)
+  // Simpan referensi config terbaru tanpa memicu reset form peserta saat data diperbarui
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  // Sinkronkan identitas tersimpan di HP (hanya saat awal dibuka atau reset lokal, TIDAK pernah me-reset input yang sedang diisi)
   useEffect(() => {
     const saved = getSavedParticipant();
     const localReceipts = getAllSavedReceipts();
+    const currentCfg = configRef.current;
 
     if (saved) {
       const normalizedSavedWa = normalizeWhatsApp(saved.nomor_wa);
@@ -138,7 +143,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       setDepartemenInput(cleanSaved.departemen);
       setStep('presensi');
 
-      const initialHistory: ParticipantSessionRecord[] = config.daftar_sesi.map((s) => {
+      const initialHistory: ParticipantSessionRecord[] = currentCfg.daftar_sesi.map((s) => {
         const rec = localReceipts[s] || null;
         return {
           sesi: s,
@@ -149,7 +154,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       });
       setPersonalHistory(initialHistory);
 
-      void checkParticipant(cleanSaved.nomor_wa, deviceId, config.sesi_aktif)
+      void checkParticipant(cleanSaved.nomor_wa, deviceId, currentCfg.sesi_aktif)
         .then((res) => {
           if (res.ok && res.peserta) {
             setLockedParticipant(res.peserta);
@@ -179,7 +184,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     setIsDuplicateReceipt(false);
     setWaError(null);
     setSubmitError(null);
-  }, [config.daftar_sesi, config.sesi_aktif, deviceId, cacheVersion]);
+  }, [deviceId, cacheVersion]);
 
   // Bukti kehadiran untuk sesi aktif yang sedang dipilih
   const activeSessionReceipt: AttendanceReceipt | null = useMemo(() => {
@@ -934,7 +939,6 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                           <strong className="tabular-nums">
                             {formatDistanceId(gps.distanceMeters)}
                           </strong>
-                          , batas <strong className="tabular-nums">{config.radius_meter} m</strong>
                           ). Harap mendekat ke lokasi acara.
                         </span>
                       </div>
@@ -1206,22 +1210,18 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
         </AnimatePresence>
       </main>
 
-      {/* Footer Bersih + Kredit Wadah Digital yang Dapat Diklik */}
-      <footer className="w-full max-w-3xl mx-auto px-4 py-5 sm:px-6 border-t border-[#E1EEF2] text-center text-xs text-[#5D7C87]">
-        <p className="font-semibold text-[#0F2C35]">
-          {EVENT_META.shortTitle} · {EVENT_META.organization}
-        </p>
-        <p className="mt-0.5">{EVENT_META.venue}, Makassar</p>
-        <p className="mt-2">
+      {/* Footer Ringkas + Kredit Wadah Digital yang Dapat Diklik */}
+      <footer className="w-full max-w-3xl mx-auto px-4 py-5 sm:px-6 border-t border-[#E1EEF2] text-center text-xs text-[#5D7C87] space-y-0.5">
+        <p className="font-bold text-[#0F2C35]">Musda V DPD WIM</p>
+        <p>Hotel Swiss-Belinn Panakkukang, Makassar</p>
+        <p>12 Desember 2026</p>
+        <p className="pt-1">
           <button
             type="button"
             onClick={() => setDeveloperModalOpen(true)}
-            className="inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-[#5D7C87] hover:text-[#0F7B8E] transition cursor-pointer"
+            className="inline-flex items-center justify-center text-[11px] font-bold text-[#0F7B8E] underline decoration-[#0F7B8E]/40 underline-offset-2 hover:decoration-[#0F7B8E] transition cursor-pointer"
           >
-            <span>Aplikasi ini dikembangkan oleh</span>
-            <span className="font-extrabold text-[#0F7B8E] underline decoration-[#0F7B8E]/40 underline-offset-2 hover:decoration-[#0F7B8E]">
-              Wadah Digital
-            </span>
+            2026 - Wadah Digital
           </button>
         </p>
       </footer>
