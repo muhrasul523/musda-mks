@@ -1,0 +1,1035 @@
+/**
+ * ============================================================================
+ * BACKEND GOOGLE APPS SCRIPT — DAFTAR HADIR MUSYAWARAH DAERAH V
+ * DPD WAHDAH ISLAMIYAH MAKASSAR
+ * ============================================================================
+ * Fitur Backend:
+ * - Pemetaan kolom dinamis berdasarkan nama header (tahan perubahan urutan kolom)
+ * - LockService.getScriptLock() untuk mencegah bentrok/duplikasi tulis
+ * - Normalisasi nomor WhatsApp & penyimpanan teks aman (format 08... terjaga)
+ * - Sesi sesuai Rundown Acara Musda V (Registrasi Peserta + Sidang Pleno I–VI)
+ *   yang dapat ditambah/diedit nama & durasinya langsung dari halaman /admin
+ * - Pengaturan khusus halaman /layar (pilih pleno tampil, alamat link, upload barcode)
+ * - Pemisahan file Logo Kegiatan (logo_url) dan Gambar Preview Link WA (og_image_url)
+ * - Dukungan CORS aman via Content-Type: text/plain;charset=utf-8 pada POST
+ * ============================================================================
+ */
+
+var CONFIG_APP = {
+  // Kosongkan jika script terikat langsung pada Google Spreadsheet
+  SPREADSHEET_ID: "",
+  // Opsional: Isi ID Folder Google Drive jika ingin unggahan Logo / Preview WA / Barcode disimpan di Drive
+  DRIVE_FOLDER_ID: "",
+  DEFAULT_ADMIN_PIN: "2026",
+  SHEET_CONFIG: "Config",
+  SHEET_PESERTA: "Peserta",
+  SHEET_PRESENSI: "Presensi"
+};
+
+var DEFAULT_RUNDOWN_SESI = [
+  {
+    nama: "Registrasi Peserta",
+    waktu: "07.00 - 08.30",
+    durasi_menit: 90
+  },
+  {
+    nama: "Sidang Pleno I • Pembahasan Tata Tertib (Tatib) dan Matriks Manual Acara Musda",
+    waktu: "11.30 - 12.00",
+    durasi_menit: 30
+  },
+  {
+    nama: "Sidang Pleno II • Pembacaan dan Pembahasan LPJ Ketua DPD",
+    waktu: "13.30 - 14.30",
+    durasi_menit: 60
+  },
+  {
+    nama: "Sidang Pleno III • Pembahasan Rekomendasi Organisasi",
+    waktu: "14.30 - 15.15",
+    durasi_menit: 45
+  },
+  {
+    nama: "Sidang Pleno IV • Pembahasan Kriteria dan Mekanisme Pemilihan Ketua DPD",
+    waktu: "16.00 - 16.30",
+    durasi_menit: 30
+  },
+  {
+    nama: "Sidang Pleno V • Pemilihan Ketua DPD dan Sekaligus Penetapannya",
+    waktu: "16.30 - 17.00",
+    durasi_menit: 30
+  },
+  {
+    nama: "Sidang Pleno VI • Serah Terima Amanah Ketua DPD dan Pidato Singkat",
+    waktu: "17.00 - 18.00",
+    durasi_menit: 60
+  }
+];
+
+/**
+ * Inisialisasi otomatis seluruh sheet & header yang dibutuhkan.
+ * Jalankan fungsi ini satu kali dari editor Apps Script.
+ */
+function setupDatabase() {
+  var ss = getSpreadsheet_();
+
+  // 1. Sheet Config
+  var configSheet = ss.getSheetByName(CONFIG_APP.SHEET_CONFIG);
+  if (!configSheet) {
+    configSheet = ss.insertSheet(CONFIG_APP.SHEET_CONFIG);
+  }
+  if (configSheet.getLastRow() === 0) {
+    var defaultEnd = new Date(new Date().getTime() + 90 * 60 * 1000).toISOString();
+    var daftarSesiStr = DEFAULT_RUNDOWN_SESI.map(function (s) { return s.nama; }).join("|");
+    var configRows = [
+      ["Key", "Value"],
+      ["nama_kegiatan", "Musyawarah Daerah V • DPD Wahdah Islamiyah Makassar"],
+      ["logo_url", "./assets/aistudio/logo_wi_2155ce6a.png"],
+      ["og_image_url", "./assets/aistudio/image_0c4d7685.png"],
+      ["sesi_aktif", DEFAULT_RUNDOWN_SESI[0].nama],
+      ["sesi_berakhir_iso", defaultEnd],
+      ["target_lat", "-5.15836"],
+      ["target_lng", "119.44684"],
+      ["radius_meter", "150"],
+      ["admin_pin", CONFIG_APP.DEFAULT_ADMIN_PIN],
+      ["daftar_sesi", daftarSesiStr],
+      ["daftar_sesi_json", JSON.stringify(DEFAULT_RUNDOWN_SESI)],
+      ["layar_sesi", DEFAULT_RUNDOWN_SESI[0].nama],
+      ["layar_link_text", ""],
+      ["layar_barcode_url", ""]
+    ];
+    configSheet.getRange(1, 1, configRows.length, 2).setValues(configRows);
+    configSheet.setFrozenRows(1);
+  }
+
+  // 2. Sheet Peserta
+  var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
+  if (!pesertaSheet) {
+    pesertaSheet = ss.insertSheet(CONFIG_APP.SHEET_PESERTA);
+  }
+  if (pesertaSheet.getLastRow() === 0) {
+    var pesertaHeaders = [
+      ["ID_Peserta", "Nama_Lengkap", "Departemen", "Nomor_WA", "Device_ID", "Waktu_Bind"],
+      ["MUSDA-001", "Ust. Ahmad Fauzi, S.Pd.I.", "Departemen Dakwah & Kaderisasi", "'081234567890", "", ""],
+      ["MUSDA-002", "Muhammad Syahrul Ramadhan", "Departemen Humas & Infokom", "'081298765432", "", ""],
+      ["MUSDA-003", "H. Abdurrahman Hakim, M.Pd.", "Departemen Pendidikan & Tarbiyah", "'081311223344", "", ""],
+      ["MUSDA-004", "Ir. Hendra Kusuma Wijaya", "Departemen Ekonomi & Keuangan", "'085612345678", "", ""],
+      ["MUSDA-005", "dr. Fadhil Mubarak", "Departemen Sosial & Kesehatan", "'081577889900", "", ""],
+      ["MUSDA-006", "Ust. Zulkifli Mansyur, Lc.", "Kesekretariatan & Panitia Musda V", "'082144556677", "", ""]
+    ];
+    pesertaSheet.getRange(1, 1, pesertaHeaders.length, 6).setValues(pesertaHeaders);
+    pesertaSheet.setFrozenRows(1);
+  }
+
+  // 3. Sheet Presensi
+  var presensiSheet = ss.getSheetByName(CONFIG_APP.SHEET_PRESENSI);
+  if (!presensiSheet) {
+    presensiSheet = ss.insertSheet(CONFIG_APP.SHEET_PRESENSI);
+  }
+  if (presensiSheet.getLastRow() === 0) {
+    var presensiHeaders = [[
+      "Timestamp",
+      "ID_Presensi",
+      "Sesi",
+      "ID_Peserta",
+      "Nama_Lengkap",
+      "Departemen",
+      "Nomor_WA",
+      "Device_ID",
+      "Latitude",
+      "Longitude",
+      "Akurasi_Meter",
+      "Jarak_Meter",
+      "Desa_Kelurahan",
+      "Kecamatan",
+      "Kabupaten_Kota",
+      "Provinsi",
+      "Status_Kehadiran"
+    ]];
+    presensiSheet.getRange(1, 1, 1, presensiHeaders[0].length).setValues(presensiHeaders);
+    presensiSheet.setFrozenRows(1);
+  }
+
+  return "Sheet Musda V berhasil disiapkan.";
+}
+
+/**
+ * Handler HTTP GET
+ * - ?action=dashboard
+ * - ?action=cek_peserta&wa=...&device_id=...&sesi=...
+ * - ?action=admin_rekap&pin=...&sesi=...
+ */
+function doGet(e) {
+  try {
+    var params = (e && e.parameter) ? e.parameter : {};
+    var action = String(params.action || "dashboard").trim().toLowerCase();
+
+    if (action === "dashboard") {
+      return jsonResponse_({
+        ok: true,
+        data: buildDashboardPayload_()
+      });
+    }
+
+    if (action === "cek_peserta") {
+      var wa = String(params.wa || "").trim();
+      var deviceId = String(params.device_id || "").trim();
+      var sesi = String(params.sesi || "").trim();
+      return jsonResponse_(handleCekPeserta_(wa, deviceId, sesi));
+    }
+
+    if (action === "admin_rekap") {
+      var pin = String(params.pin || "").trim();
+      var filterSesi = String(params.sesi || "").trim();
+      return jsonResponse_(handleAdminRekap_(pin, filterSesi));
+    }
+
+    return jsonResponse_({
+      ok: false,
+      error: "Permintaan tidak dikenali."
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: "Kendala memproses permintaan: " + err.message
+    });
+  }
+}
+
+/**
+ * Handler HTTP POST (menerima JSON via text/plain;charset=utf-8 agar bebas CORS)
+ */
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
+
+  try {
+    var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : "{}";
+    var body = JSON.parse(rawBody);
+    var action = String(body.action || "").trim().toLowerCase();
+
+    lock.waitLock(15000);
+    lockAcquired = true;
+
+    if (action === "submit_presensi") {
+      return jsonResponse_(handleSubmitPresensi_(body));
+    }
+
+    if (action === "admin_reset_device") {
+      return jsonResponse_(handleAdminResetDevice_(body));
+    }
+
+    if (action === "admin_set_sesi") {
+      return jsonResponse_(handleAdminSetSesi_(body));
+    }
+
+    if (action === "admin_save_sessions") {
+      return jsonResponse_(handleAdminSaveSessions_(body));
+    }
+
+    if (action === "admin_save_layar") {
+      return jsonResponse_(handleAdminSaveLayar_(body));
+    }
+
+    if (action === "admin_save_branding") {
+      return jsonResponse_(handleAdminSaveBranding_(body));
+    }
+
+    return jsonResponse_({
+      ok: false,
+      error: "Aksi tidak dikenali."
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: "Kendala menyimpan data: " + err.message
+    });
+  } finally {
+    if (lockAcquired) {
+      lock.releaseLock();
+    }
+  }
+}
+
+/* ============================================================================
+ * LOGIKA INTI ENDPOINT
+ * ============================================================================ */
+
+function handleCekPeserta_(waRaw, deviceId, requestedSesi) {
+  var waNorm = normalizeWa_(waRaw);
+  if (!waNorm || waNorm.length < 9) {
+    return {
+      ok: false,
+      error: "Nomor WhatsApp belum lengkap. Masukkan minimal 9 digit angka."
+    };
+  }
+
+  var ss = getSpreadsheet_();
+  var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
+  if (!pesertaSheet) {
+    return { ok: false, error: "Daftar peserta belum tersedia." };
+  }
+
+  var pesertaData = readSheetAsObjects_(pesertaSheet);
+  var found = null;
+  for (var i = 0; i < pesertaData.rows.length; i++) {
+    if (normalizeWa_(pesertaData.rows[i]["Nomor_WA"]) === waNorm) {
+      found = pesertaData.rows[i];
+      break;
+    }
+  }
+
+  if (!found) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Nomor WhatsApp belum terdaftar di daftar peserta Musda V. Periksa kembali nomor Anda atau hubungi panitia."
+    };
+  }
+
+  var existingDevice = String(found["Device_ID"] || "").trim();
+  if (existingDevice && deviceId && existingDevice !== deviceId) {
+    return {
+      ok: false,
+      code: "DEVICE_MISMATCH",
+      error: "Nomor WhatsApp ini sudah digunakan di HP lain. Silakan hubungi panitia jika Anda berganti HP."
+    };
+  }
+
+  var cfg = readConfigMap_();
+  var targetSesi = requestedSesi || cfg.sesi_aktif;
+  var existingReceipt = findExistingReceipt_(waNorm, targetSesi);
+  var riwayat = buildParticipantHistory_(waNorm, cfg.daftar_sesi);
+
+  return {
+    ok: true,
+    peserta: {
+      id_peserta: String(found["ID_Peserta"] || ""),
+      nama_lengkap: String(found["Nama_Lengkap"] || ""),
+      departemen: String(found["Departemen"] || ""),
+      nomor_wa: formatDisplayWa_(found["Nomor_WA"]),
+      device_locked: Boolean(existingDevice)
+    },
+    sudah_presensi: Boolean(existingReceipt),
+    bukti_presensi: existingReceipt,
+    riwayat_peserta: riwayat
+  };
+}
+
+function handleAdminRekap_(pin, filterSesi) {
+  var cfg = readConfigMap_();
+  if (String(pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak cocok." };
+  }
+
+  var ss = getSpreadsheet_();
+  var presensiSheet = ss.getSheetByName(CONFIG_APP.SHEET_PRESENSI);
+  if (!presensiSheet) {
+    return { ok: true, records: [] };
+  }
+
+  var rows = readSheetAsObjects_(presensiSheet).rows;
+  var records = [];
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var rec = rows[i];
+    var sesiVal = String(rec["Sesi"] || "").trim();
+    if (filterSesi && filterSesi !== "ALL" && sesiVal !== filterSesi) {
+      continue;
+    }
+    records.push(rowToReceipt_(rec));
+  }
+
+  return {
+    ok: true,
+    records: records
+  };
+}
+
+function handleSubmitPresensi_(body) {
+  var waNorm = normalizeWa_(body.wa || body.nomor_wa || "");
+  var deviceId = String(body.device_id || "").trim();
+
+  if (!waNorm || !deviceId) {
+    return { ok: false, error: "Nomor WhatsApp wajib diisi." };
+  }
+
+  var ss = getSpreadsheet_();
+  var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
+  var presensiSheet = ss.getSheetByName(CONFIG_APP.SHEET_PRESENSI);
+  if (!pesertaSheet || !presensiSheet) {
+    return { ok: false, error: "Daftar peserta atau lembar kehadiran belum siap." };
+  }
+
+  var cfg = readConfigMap_();
+  var sesiDipilih = String(body.sesi || cfg.sesi_aktif || DEFAULT_RUNDOWN_SESI[0].nama);
+
+  var pesertaData = readSheetAsObjects_(pesertaSheet);
+  var matchedRow = null;
+  var matchedRowIndex = -1;
+  for (var i = 0; i < pesertaData.rows.length; i++) {
+    if (normalizeWa_(pesertaData.rows[i]["Nomor_WA"]) === waNorm) {
+      matchedRow = pesertaData.rows[i];
+      matchedRowIndex = pesertaData.rows[i]._rowNumber;
+      break;
+    }
+  }
+
+  if (!matchedRow) {
+    return { ok: false, code: "NOT_FOUND", error: "Nomor WhatsApp tidak ditemukan dalam daftar peserta." };
+  }
+
+  var lockedDevice = String(matchedRow["Device_ID"] || "").trim();
+  if (lockedDevice && lockedDevice !== deviceId) {
+    return {
+      ok: false,
+      code: "DEVICE_MISMATCH",
+      error: "Nomor WA ini sudah digunakan di HP lain. Hubungi panitia jika Anda berganti HP."
+    };
+  }
+
+  for (var j = 0; j < pesertaData.rows.length; j++) {
+    var other = pesertaData.rows[j];
+    if (String(other["Device_ID"] || "").trim() === deviceId && normalizeWa_(other["Nomor_WA"]) !== waNorm) {
+      return {
+        ok: false,
+        code: "DEVICE_USED_BY_OTHER",
+        error: "HP ini sudah digunakan untuk peserta lain (" + other["Nama_Lengkap"] + ")."
+      };
+    }
+  }
+
+  var existingReceipt = findExistingReceipt_(waNorm, sesiDipilih);
+  if (existingReceipt) {
+    return {
+      ok: true,
+      duplicate: true,
+      message: "Kehadiran Anda pada sesi " + sesiDipilih + " sudah tercatat.",
+      bukti_presensi: existingReceipt,
+      riwayat_peserta: buildParticipantHistory_(waNorm, cfg.daftar_sesi),
+      dashboard: buildDashboardPayload_()
+    };
+  }
+
+  var now = new Date();
+  var nowIso = now.toISOString();
+  if (!lockedDevice && matchedRowIndex > 1) {
+    var headerMap = pesertaData.headerMap;
+    if (headerMap["Device_ID"]) {
+      pesertaSheet.getRange(matchedRowIndex, headerMap["Device_ID"]).setValue("'" + deviceId);
+    }
+    if (headerMap["Waktu_Bind"]) {
+      pesertaSheet.getRange(matchedRowIndex, headerMap["Waktu_Bind"]).setValue(nowIso);
+    }
+  }
+
+  var lat = Number(body.latitude);
+  var lng = Number(body.longitude);
+  var akurasi = Number(body.akurasi_meter || 0);
+  var jarakMeter = (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0)
+    ? Math.round(haversineMeters_(lat, lng, cfg.target_lat, cfg.target_lng))
+    : Math.round(Number(body.jarak_meter || 99999));
+
+  var statusKehadiran = jarakMeter <= cfg.radius_meter ? "VALID" : "DI LUAR LOKASI";
+  var idPresensi = "HDR-" + Utilities.formatDate(now, Session.getScriptTimeZone(), "yyyyMMdd-HHmmss") + "-" + Math.floor(100 + Math.random() * 900);
+
+  var recordMap = {
+    "Timestamp": nowIso,
+    "ID_Presensi": "'" + idPresensi,
+    "Sesi": sesiDipilih,
+    "ID_Peserta": "'" + String(matchedRow["ID_Peserta"] || ""),
+    "Nama_Lengkap": String(matchedRow["Nama_Lengkap"] || ""),
+    "Departemen": String(matchedRow["Departemen"] || ""),
+    "Nomor_WA": "'" + formatDisplayWa_(matchedRow["Nomor_WA"]),
+    "Device_ID": "'" + deviceId,
+    "Latitude": isNaN(lat) ? "" : lat,
+    "Longitude": isNaN(lng) ? "" : lng,
+    "Akurasi_Meter": isNaN(akurasi) ? "" : Math.round(akurasi),
+    "Jarak_Meter": jarakMeter,
+    "Desa_Kelurahan": String(body.desa_kelurahan || "-"),
+    "Kecamatan": String(body.kecamatan || "-"),
+    "Kabupaten_Kota": String(body.kabupaten_kota || "-"),
+    "Provinsi": String(body.provinsi || "-"),
+    "Status_Kehadiran": statusKehadiran
+  };
+
+  appendRowByHeaders_(presensiSheet, recordMap);
+
+  var receipt = {
+    id_presensi: idPresensi,
+    timestamp: nowIso,
+    sesi: sesiDipilih,
+    id_peserta: String(matchedRow["ID_Peserta"] || ""),
+    nama_lengkap: String(matchedRow["Nama_Lengkap"] || ""),
+    departemen: String(matchedRow["Departemen"] || ""),
+    nomor_wa: formatDisplayWa_(matchedRow["Nomor_WA"]),
+    jarak_meter: jarakMeter,
+    akurasi_meter: Math.round(akurasi),
+    desa_kelurahan: String(body.desa_kelurahan || "-"),
+    kecamatan: String(body.kecamatan || "-"),
+    kabupaten_kota: String(body.kabupaten_kota || "-"),
+    provinsi: String(body.provinsi || "-"),
+    status: statusKehadiran
+  };
+
+  return {
+    ok: true,
+    duplicate: false,
+    message: statusKehadiran === "VALID"
+      ? "Alhamdulillah, kehadiran Anda tercatat sah."
+      : "Catatan masuk, namun lokasi berada di luar area acara.",
+    bukti_presensi: receipt,
+    riwayat_peserta: buildParticipantHistory_(waNorm, cfg.daftar_sesi),
+    dashboard: buildDashboardPayload_()
+  };
+}
+
+function handleAdminResetDevice_(body) {
+  var cfg = readConfigMap_();
+  if (String(body.pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak valid." };
+  }
+
+  var waNorm = normalizeWa_(body.wa || "");
+  if (!waNorm) {
+    return { ok: false, error: "Masukkan Nomor WhatsApp peserta yang akan di-reset." };
+  }
+
+  var ss = getSpreadsheet_();
+  var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
+  var pesertaData = readSheetAsObjects_(pesertaSheet);
+
+  for (var i = 0; i < pesertaData.rows.length; i++) {
+    var row = pesertaData.rows[i];
+    if (normalizeWa_(row["Nomor_WA"]) === waNorm) {
+      if (pesertaData.headerMap["Device_ID"]) {
+        pesertaSheet.getRange(row._rowNumber, pesertaData.headerMap["Device_ID"]).setValue("");
+      }
+      if (pesertaData.headerMap["Waktu_Bind"]) {
+        pesertaSheet.getRange(row._rowNumber, pesertaData.headerMap["Waktu_Bind"]).setValue("");
+      }
+      return {
+        ok: true,
+        message: "Kunci HP untuk " + row["Nama_Lengkap"] + " (" + formatDisplayWa_(row["Nomor_WA"]) + ") berhasil di-reset."
+      };
+    }
+  }
+
+  return { ok: false, error: "Nomor WhatsApp tidak ditemukan di sheet Peserta." };
+}
+
+function handleAdminSetSesi_(body) {
+  var cfg = readConfigMap_();
+  if (String(body.pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak valid." };
+  }
+
+  var sesiBaru = String(body.sesi || "").trim();
+  var durasiMenit = Number(body.durasi_menit || 30);
+  if (!sesiBaru) {
+    return { ok: false, error: "Nama sesi wajib dipilih." };
+  }
+  if (isNaN(durasiMenit) || durasiMenit < 1 || durasiMenit > 720) {
+    return { ok: false, error: "Durasi presensi harus antara 1 hingga 720 menit." };
+  }
+
+  var endTime = new Date(new Date().getTime() + durasiMenit * 60 * 1000).toISOString();
+  setConfigValue_("sesi_aktif", sesiBaru);
+  setConfigValue_("sesi_berakhir_iso", endTime);
+
+  if (body.radius_meter !== undefined && !isNaN(Number(body.radius_meter)) && Number(body.radius_meter) >= 10) {
+    setConfigValue_("radius_meter", String(Math.round(Number(body.radius_meter))));
+  }
+  if (body.target_lat !== undefined && !isNaN(Number(body.target_lat))) {
+    setConfigValue_("target_lat", String(Number(body.target_lat)));
+  }
+  if (body.target_lng !== undefined && !isNaN(Number(body.target_lng))) {
+    setConfigValue_("target_lng", String(Number(body.target_lng)));
+  }
+
+  return {
+    ok: true,
+    message: "Sesi '" + sesiBaru + "' aktif selama " + durasiMenit + " menit.",
+    dashboard: buildDashboardPayload_()
+  };
+}
+
+function handleAdminSaveSessions_(body) {
+  var cfg = readConfigMap_();
+  if (String(body.pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak valid." };
+  }
+
+  var list = body.sessions;
+  if (!Array.isArray(list) || list.length === 0) {
+    return { ok: false, error: "Minimal harus ada 1 sesi/pleno." };
+  }
+
+  var cleaned = [];
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i];
+    var nama = String(item.nama || "").trim();
+    if (!nama) continue;
+    var dur = Math.max(1, Math.min(720, Math.round(Number(item.durasi_menit || 30))));
+    cleaned.push({
+      nama: nama,
+      waktu: String(item.waktu || "").trim(),
+      durasi_menit: dur
+    });
+  }
+
+  if (cleaned.length === 0) {
+    return { ok: false, error: "Nama sesi tidak boleh kosong semua." };
+  }
+
+  var names = cleaned.map(function (s) { return s.nama; });
+  setConfigValue_("daftar_sesi", names.join("|"));
+  setConfigValue_("daftar_sesi_json", JSON.stringify(cleaned));
+
+  if (names.indexOf(cfg.sesi_aktif) === -1) {
+    setConfigValue_("sesi_aktif", names[0]);
+  }
+  if (cfg.layar_sesi && names.indexOf(cfg.layar_sesi) === -1) {
+    setConfigValue_("layar_sesi", names[0]);
+  }
+
+  return {
+    ok: true,
+    message: "Daftar sesi & durasi rundown berhasil disimpan (" + cleaned.length + " sesi).",
+    dashboard: buildDashboardPayload_()
+  };
+}
+
+function handleAdminSaveLayar_(body) {
+  var cfg = readConfigMap_();
+  if (String(body.pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak valid." };
+  }
+
+  var layarSesi = String(body.layar_sesi || cfg.sesi_aktif).trim();
+  var layarLink = String(body.layar_link_text || "").trim();
+  var finalBarcodeUrl = saveOptionalDriveAsset_(body.layar_barcode_base64, body.layar_barcode_url, "barcode_layar");
+
+  setConfigValue_("layar_sesi", layarSesi);
+  setConfigValue_("layar_link_text", layarLink);
+  if (body.layar_barcode_url !== undefined || body.layar_barcode_base64 !== undefined) {
+    setConfigValue_("layar_barcode_url", finalBarcodeUrl);
+  }
+
+  return {
+    ok: true,
+    message: "Pengaturan tampilan /layar berhasil disimpan.",
+    layar_barcode_url: finalBarcodeUrl,
+    dashboard: buildDashboardPayload_()
+  };
+}
+
+function handleAdminSaveBranding_(body) {
+  var cfg = readConfigMap_();
+  if (String(body.pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak valid." };
+  }
+
+  var namaKegiatan = String(body.nama_kegiatan || "").trim();
+  if (!namaKegiatan) {
+    return { ok: false, error: "Nama kegiatan tidak boleh kosong." };
+  }
+
+  var finalLogoUrl = saveOptionalDriveAsset_(body.logo_base64, body.logo_url, "logo_kegiatan");
+  var finalOgUrl = saveOptionalDriveAsset_(body.og_image_base64, body.og_image_url, "preview_wa");
+
+  setConfigValue_("nama_kegiatan", namaKegiatan);
+  if (body.logo_url !== undefined || body.logo_base64) {
+    setConfigValue_("logo_url", finalLogoUrl);
+  }
+  if (body.og_image_url !== undefined || body.og_image_base64) {
+    setConfigValue_("og_image_url", finalOgUrl);
+  }
+
+  return {
+    ok: true,
+    message: "Logo, nama kegiatan, dan gambar preview link WhatsApp berhasil diperbarui.",
+    logo_url: finalLogoUrl,
+    og_image_url: finalOgUrl,
+    dashboard: buildDashboardPayload_()
+  };
+}
+
+function saveOptionalDriveAsset_(base64Data, fallbackUrl, filePrefix) {
+  var resultUrl = String(fallbackUrl || "").trim();
+  if (base64Data && CONFIG_APP.DRIVE_FOLDER_ID) {
+    try {
+      var dataUri = String(base64Data);
+      var match = dataUri.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (match) {
+        var mimeType = match[1];
+        var ext = mimeType.split("/")[1].replace("jpeg", "jpg");
+        var bytes = Utilities.base64Decode(match[2]);
+        var blob = Utilities.newBlob(bytes, mimeType, filePrefix + "_" + new Date().getTime() + "." + ext);
+        var folder = DriveApp.getFolderById(CONFIG_APP.DRIVE_FOLDER_ID);
+        var file = folder.createFile(blob);
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        return "https://drive.google.com/uc?export=view&id=" + file.getId();
+      }
+    } catch (driveErr) {
+      if (String(base64Data).length < 48000) {
+        return String(base64Data);
+      }
+    }
+  } else if (base64Data && String(base64Data).length < 48000) {
+    return String(base64Data);
+  }
+  return resultUrl;
+}
+
+/* ============================================================================
+ * AGREGASI DASHBOARD & RIWAYAT PRIBADI PESERTA
+ * ============================================================================ */
+
+function buildParticipantHistory_(waNorm, daftarSesi) {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(CONFIG_APP.SHEET_PRESENSI);
+  var rows = sheet ? readSheetAsObjects_(sheet).rows : [];
+  var bySession = {};
+
+  for (var i = 0; i < rows.length; i++) {
+    if (normalizeWa_(rows[i]["Nomor_WA"]) === waNorm) {
+      var rec = rowToReceipt_(rows[i]);
+      bySession[rec.sesi] = rec;
+    }
+  }
+
+  return daftarSesi.map(function (sesiName) {
+    var match = bySession[sesiName] || null;
+    return {
+      sesi: sesiName,
+      status: match ? match.status : "BELUM HADIR",
+      timestamp: match ? match.timestamp : "",
+      receipt: match
+    };
+  });
+}
+
+function buildDashboardPayload_() {
+  var ss = getSpreadsheet_();
+  var cfg = readConfigMap_();
+  var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
+  var presensiSheet = ss.getSheetByName(CONFIG_APP.SHEET_PRESENSI);
+
+  var pesertaRows = pesertaSheet ? readSheetAsObjects_(pesertaSheet).rows : [];
+  var presensiRows = presensiSheet ? readSheetAsObjects_(presensiSheet).rows : [];
+
+  var totalTerdaftar = pesertaRows.length;
+
+  var deptTotals = {};
+  var deptValidActive = {};
+  for (var i = 0; i < pesertaRows.length; i++) {
+    var dept = String(pesertaRows[i]["Departemen"] || "Lainnya").trim();
+    deptTotals[dept] = (deptTotals[dept] || 0) + 1;
+    if (!deptValidActive[dept]) {
+      deptValidActive[dept] = {};
+    }
+  }
+
+  var sesiValidMap = {};
+  var sesiLuarMap = {};
+  var uniqueValidAll = {};
+
+  for (var j = 0; j < presensiRows.length; j++) {
+    var rec = presensiRows[j];
+    var sesi = String(rec["Sesi"] || "").trim();
+    var waKey = normalizeWa_(rec["Nomor_WA"]);
+    var status = String(rec["Status_Kehadiran"] || "").trim().toUpperCase();
+    var recDept = String(rec["Departemen"] || "Lainnya").trim();
+
+    if (!sesiValidMap[sesi]) sesiValidMap[sesi] = {};
+    if (!sesiLuarMap[sesi]) sesiLuarMap[sesi] = {};
+
+    if (status === "VALID") {
+      sesiValidMap[sesi][waKey] = true;
+      uniqueValidAll[waKey] = true;
+      if (sesi === cfg.sesi_aktif) {
+        if (!deptValidActive[recDept]) deptValidActive[recDept] = {};
+        deptValidActive[recDept][waKey] = true;
+      }
+    } else {
+      sesiLuarMap[sesi][waKey] = true;
+    }
+  }
+
+  var activeValidCount = sesiValidMap[cfg.sesi_aktif] ? Object.keys(sesiValidMap[cfg.sesi_aktif]).length : 0;
+  var activeLuarCount = sesiLuarMap[cfg.sesi_aktif] ? Object.keys(sesiLuarMap[cfg.sesi_aktif]).length : 0;
+
+  var rekapSesi = cfg.daftar_sesi_detail.map(function (sesiObj) {
+    var namaSesi = sesiObj.nama;
+    var hadirValid = sesiValidMap[namaSesi] ? Object.keys(sesiValidMap[namaSesi]).length : 0;
+    var luarLokasi = sesiLuarMap[namaSesi] ? Object.keys(sesiLuarMap[namaSesi]).length : 0;
+    var persen = totalTerdaftar > 0 ? Math.round((hadirValid / totalTerdaftar) * 1000) / 10 : 0;
+    return {
+      nama: namaSesi,
+      waktu: sesiObj.waktu || "",
+      durasi_menit: sesiObj.durasi_menit || 30,
+      hadir_valid: hadirValid,
+      luar_lokasi: luarLokasi,
+      total_terdaftar: totalTerdaftar,
+      persentase: persen,
+      aktif: namaSesi === cfg.sesi_aktif
+    };
+  });
+
+  var rekapDepartemen = Object.keys(deptTotals).sort().map(function (deptName) {
+    var total = deptTotals[deptName];
+    var hadir = deptValidActive[deptName] ? Object.keys(deptValidActive[deptName]).length : 0;
+    var persen = total > 0 ? Math.round((hadir / total) * 1000) / 10 : 0;
+    return {
+      departemen: deptName,
+      hadir: hadir,
+      total: total,
+      persentase: persen
+    };
+  });
+
+  var persentaseAktif = totalTerdaftar > 0 ? Math.round((activeValidCount / totalTerdaftar) * 1000) / 10 : 0;
+
+  return {
+    config: {
+      nama_kegiatan: cfg.nama_kegiatan,
+      logo_url: cfg.logo_url,
+      og_image_url: cfg.og_image_url,
+      sesi_aktif: cfg.sesi_aktif,
+      sesi_berakhir_iso: cfg.sesi_berakhir_iso,
+      target_lat: cfg.target_lat,
+      target_lng: cfg.target_lng,
+      radius_meter: cfg.radius_meter,
+      daftar_sesi: cfg.daftar_sesi,
+      daftar_sesi_detail: cfg.daftar_sesi_detail,
+      layar_sesi: cfg.layar_sesi,
+      layar_link_text: cfg.layar_link_text,
+      layar_barcode_url: cfg.layar_barcode_url
+    },
+    total_terdaftar: totalTerdaftar,
+    hadir_valid_sesi_aktif: activeValidCount,
+    hadir_luar_lokasi_sesi_aktif: activeLuarCount,
+    persentase_sesi_aktif: persentaseAktif,
+    total_hadir_unik_keseluruhan: Object.keys(uniqueValidAll).length,
+    rekap_sesi: rekapSesi,
+    rekap_departemen: rekapDepartemen,
+    sparkline: buildSparklinePoints_(presensiRows, cfg.sesi_aktif),
+    server_time: new Date().toISOString()
+  };
+}
+
+function buildSparklinePoints_(presensiRows, sesiAktif) {
+  var validInSession = 0;
+  for (var i = 0; i < presensiRows.length; i++) {
+    if (String(presensiRows[i]["Sesi"] || "") === sesiAktif && String(presensiRows[i]["Status_Kehadiran"] || "").toUpperCase() === "VALID") {
+      validInSession++;
+    }
+  }
+  if (validInSession === 0) {
+    return [0, 0, 0, 0, 0, 0, 0, 0];
+  }
+  var result = [];
+  for (var k = 1; k <= 8; k++) {
+    result.push(Math.min(validInSession, Math.round((validInSession * k) / 8)));
+  }
+  return result;
+}
+
+/* ============================================================================
+ * UTILITAS HELPER SPREADSHEET & GEO
+ * ============================================================================ */
+
+function rowToReceipt_(rec) {
+  return {
+    id_presensi: String(rec["ID_Presensi"] || ""),
+    timestamp: String(rec["Timestamp"] || ""),
+    sesi: String(rec["Sesi"] || ""),
+    id_peserta: String(rec["ID_Peserta"] || ""),
+    nama_lengkap: String(rec["Nama_Lengkap"] || ""),
+    departemen: String(rec["Departemen"] || ""),
+    nomor_wa: formatDisplayWa_(rec["Nomor_WA"]),
+    jarak_meter: Number(rec["Jarak_Meter"] || 0),
+    akurasi_meter: Number(rec["Akurasi_Meter"] || 0),
+    desa_kelurahan: String(rec["Desa_Kelurahan"] || "-"),
+    kecamatan: String(rec["Kecamatan"] || "-"),
+    kabupaten_kota: String(rec["Kabupaten_Kota"] || "-"),
+    provinsi: String(rec["Provinsi"] || "-"),
+    status: String(rec["Status_Kehadiran"] || "VALID")
+  };
+}
+
+function getSpreadsheet_() {
+  if (CONFIG_APP.SPREADSHEET_ID) {
+    return SpreadsheetApp.openById(CONFIG_APP.SPREADSHEET_ID);
+  }
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function readSheetAsObjects_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow < 1 || lastCol < 1) {
+    return { headerMap: {}, headers: [], rows: [] };
+  }
+  var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  var headers = values[0].map(function (h) { return String(h).trim(); });
+  var headerMap = {};
+  for (var c = 0; c < headers.length; c++) {
+    if (headers[c]) {
+      headerMap[headers[c]] = c + 1;
+    }
+  }
+  var rows = [];
+  for (var r = 1; r < values.length; r++) {
+    var rowVals = values[r];
+    var isEmpty = rowVals.every(function (cell) { return String(cell).trim() === ""; });
+    if (isEmpty) continue;
+    var obj = { _rowNumber: r + 1 };
+    for (var col = 0; col < headers.length; col++) {
+      if (headers[col]) {
+        obj[headers[col]] = rowVals[col];
+      }
+    }
+    rows.push(obj);
+  }
+  return { headerMap: headerMap, headers: headers, rows: rows };
+}
+
+function appendRowByHeaders_(sheet, recordMap) {
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h).trim();
+  });
+  var rowArray = headers.map(function (headerName) {
+    return recordMap.hasOwnProperty(headerName) ? recordMap[headerName] : "";
+  });
+  sheet.appendRow(rowArray);
+}
+
+function readConfigMap_() {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(CONFIG_APP.SHEET_CONFIG);
+  var raw = {};
+  if (sheet) {
+    var data = readSheetAsObjects_(sheet);
+    for (var i = 0; i < data.rows.length; i++) {
+      var k = String(data.rows[i]["Key"] || "").trim();
+      if (k) {
+        raw[k] = data.rows[i]["Value"];
+      }
+    }
+  }
+
+  var detailList = [];
+  if (raw["daftar_sesi_json"]) {
+    try {
+      var parsed = JSON.parse(String(raw["daftar_sesi_json"]));
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        detailList = parsed.map(function (item) {
+          return {
+            nama: String(item.nama || "").trim(),
+            waktu: String(item.waktu || "").trim(),
+            durasi_menit: Math.max(1, Number(item.durasi_menit || 30))
+          };
+        }).filter(function (item) { return item.nama.length > 0; });
+      }
+    } catch (e) {
+      detailList = [];
+    }
+  }
+
+  if (detailList.length === 0) {
+    if (raw["daftar_sesi"]) {
+      detailList = String(raw["daftar_sesi"]).split("|").map(function (s) {
+        return { nama: s.trim(), waktu: "", durasi_menit: 30 };
+      }).filter(function (item) { return item.nama.length > 0; });
+    } else {
+      detailList = DEFAULT_RUNDOWN_SESI;
+    }
+  }
+
+  var daftarSesi = detailList.map(function (s) { return s.nama; });
+  var sesiAktif = String(raw["sesi_aktif"] || daftarSesi[0] || DEFAULT_RUNDOWN_SESI[0].nama);
+
+  return {
+    nama_kegiatan: String(raw["nama_kegiatan"] || "Musyawarah Daerah V • DPD Wahdah Islamiyah Makassar"),
+    logo_url: String(raw["logo_url"] || "./assets/aistudio/logo_wi_2155ce6a.png"),
+    og_image_url: String(raw["og_image_url"] || "./assets/aistudio/image_0c4d7685.png"),
+    sesi_aktif: sesiAktif,
+    sesi_berakhir_iso: String(raw["sesi_berakhir_iso"] || new Date(new Date().getTime() + 90 * 60 * 1000).toISOString()),
+    target_lat: Number(raw["target_lat"] || -5.15836),
+    target_lng: Number(raw["target_lng"] || 119.44684),
+    radius_meter: Number(raw["radius_meter"] || 150),
+    admin_pin: String(raw["admin_pin"] || CONFIG_APP.DEFAULT_ADMIN_PIN),
+    daftar_sesi: daftarSesi,
+    daftar_sesi_detail: detailList,
+    layar_sesi: String(raw["layar_sesi"] || sesiAktif),
+    layar_link_text: String(raw["layar_link_text"] || ""),
+    layar_barcode_url: String(raw["layar_barcode_url"] || "")
+  };
+}
+
+function setConfigValue_(key, value) {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(CONFIG_APP.SHEET_CONFIG);
+  if (!sheet) return;
+  var data = readSheetAsObjects_(sheet);
+  for (var i = 0; i < data.rows.length; i++) {
+    if (String(data.rows[i]["Key"] || "").trim() === key) {
+      sheet.getRange(data.rows[i]._rowNumber, data.headerMap["Value"]).setValue(value);
+      return;
+    }
+  }
+  appendRowByHeaders_(sheet, { Key: key, Value: value });
+}
+
+function findExistingReceipt_(waNorm, sesiName) {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(CONFIG_APP.SHEET_PRESENSI);
+  if (!sheet) return null;
+  var data = readSheetAsObjects_(sheet);
+  for (var i = data.rows.length - 1; i >= 0; i--) {
+    var rec = data.rows[i];
+    if (normalizeWa_(rec["Nomor_WA"]) === waNorm && String(rec["Sesi"] || "").trim() === sesiName) {
+      return rowToReceipt_(rec);
+    }
+  }
+  return null;
+}
+
+function normalizeWa_(input) {
+  var digits = String(input || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.indexOf("0") === 0) {
+    return "62" + digits.substring(1);
+  }
+  if (digits.indexOf("8") === 0) {
+    return "62" + digits;
+  }
+  return digits;
+}
+
+function formatDisplayWa_(input) {
+  var norm = normalizeWa_(input);
+  if (norm.indexOf("62") === 0) {
+    return "0" + norm.substring(2);
+  }
+  return norm;
+}
+
+function haversineMeters_(lat1, lon1, lat2, lon2) {
+  var R = 6371000;
+  var toRad = function (deg) { return (deg * Math.PI) / 180; };
+  var dLat = toRad(lat2 - lat1);
+  var dLon = toRad(lon2 - lon1);
+  var a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}

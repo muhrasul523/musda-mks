@@ -1,0 +1,6 @@
+{
+  "name": "Sistem Presensi Mandiri & Live Dashboard",
+  "description": "Sistem Presensi Kegiatan Mandiri berbasis GPS presisi, kunci perangkat 1 HP = 1 WA, dan Live Dashboard Layar Proyektor terintegrasi Google Apps Script & Google Sheets.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

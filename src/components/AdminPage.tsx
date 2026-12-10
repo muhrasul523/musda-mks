@@ -1,0 +1,1817 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Copy,
+  Download,
+  FileCode2,
+  Image as ImageIcon,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Monitor,
+  Palette,
+  Plus,
+  QrCode,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Shield,
+  Trash2,
+  Upload,
+  Users,
+} from 'lucide-react';
+import codeGsRaw from '../../Code.gs?raw';
+import { AttendanceReceipt, DashboardData, SessionDefinition } from '../types/presensi';
+import {
+  adminResetDevice,
+  adminSaveBranding,
+  adminSaveLayar,
+  adminSaveSessions,
+  adminSetSession,
+  DEFAULT_EVENT_FLYER,
+  DEFAULT_EVENT_LOGO,
+  EVENT_META,
+  fetchAdminRecords,
+  isGasConfigured,
+} from '../services/presensiApi';
+import {
+  clearLocalParticipantCache,
+  compressImageFileToDataUrl,
+  resolvePublicAsset,
+  updateDocumentFavicon,
+} from '../utils/device';
+import { formatDateTimeId, formatDistanceId } from '../utils/geo';
+import { BrandLogo } from './BrandLogo';
+
+interface AdminPageProps {
+  dashboard: DashboardData;
+  onDashboardUpdate: (next: DashboardData) => void;
+  onGoPublic: () => void;
+  onOpenProjector: () => void;
+  onLocalCacheCleared: () => void;
+}
+
+type AdminTab = 'results' | 'session' | 'layar' | 'device' | 'branding';
+
+export const AdminPage: React.FC<AdminPageProps> = ({
+  dashboard,
+  onDashboardUpdate,
+  onGoPublic,
+  onOpenProjector,
+  onLocalCacheCleared,
+}) => {
+  const { config } = dashboard;
+  const demoMode = !isGasConfigured();
+
+  // Auth PIN
+  const [pinInput, setPinInput] = useState('');
+  const [unlockedPin, setUnlockedPin] = useState<string | null>(null);
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  // Tab aktif
+  const [activeTab, setActiveTab] = useState<AdminTab>('results');
+
+  // Tab 1: Hasil Presensi Per Sesi
+  const [filterSesi, setFilterSesi] = useState<string>(config.sesi_aktif);
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'VALID' | 'DI LUAR LOKASI'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [records, setRecords] = useState<AttendanceReceipt[]>([]);
+  const [recordsLoading, setRecordsLoading] = useState(false);
+
+  // Tab 2: Kontrol Sesi Aktif, Timer & Editor Daftar Sesi Rundown
+  const [selectedSession, setSelectedSession] = useState(config.sesi_aktif);
+  const initialActiveDuration =
+    config.daftar_sesi_detail.find((s) => s.nama === config.sesi_aktif)?.durasi_menit || 30;
+  const [durationMinutes, setDurationMinutes] = useState(initialActiveDuration);
+  const [radiusMeter, setRadiusMeter] = useState(config.radius_meter);
+  const [sessionLoading, setSessionLoading] = useState(false);
+
+  const [editableSessions, setEditableSessions] = useState<SessionDefinition[]>(() =>
+    config.daftar_sesi_detail.map((s) => ({ ...s }))
+  );
+  const [sessionsSaving, setSessionsSaving] = useState(false);
+
+  // Tab 3: Pengaturan Layar (/layar)
+  const [layarSesi, setLayarSesi] = useState(config.layar_sesi || config.sesi_aktif);
+  const [layarLinkText, setLayarLinkText] = useState(config.layar_link_text || '');
+  const [layarBarcodeUrlInput, setLayarBarcodeUrlInput] = useState(
+    (config.layar_barcode_url || '').startsWith('data:') ? '' : config.layar_barcode_url || ''
+  );
+  const [layarBarcodePreview, setLayarBarcodePreview] = useState(config.layar_barcode_url || '');
+  const [layarBarcodeBase64, setLayarBarcodeBase64] = useState('');
+  const [layarSaving, setLayarSaving] = useState(false);
+  const [copiedLayarUrl, setCopiedLayarUrl] = useState(false);
+
+  // Tab 4: Reset Perangkat
+  const [resetWa, setResetWa] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+
+  // Tab 5: Logo (terpisah) & Preview Link WhatsApp (terpisah, ukuran asli)
+  const [eventName, setEventName] = useState(config.nama_kegiatan);
+  const [logoUrlInput, setLogoUrlInput] = useState(
+    config.logo_url.startsWith('data:') ? '' : config.logo_url
+  );
+  const [logoPreview, setLogoPreview] = useState(config.logo_url);
+  const [logoBase64, setLogoBase64] = useState('');
+
+  const [ogImageUrlInput, setOgImageUrlInput] = useState(
+    (config.og_image_url || DEFAULT_EVENT_FLYER).startsWith('data:')
+      ? ''
+      : config.og_image_url || DEFAULT_EVENT_FLYER
+  );
+  const [ogImagePreview, setOgImagePreview] = useState(
+    config.og_image_url || DEFAULT_EVENT_FLYER
+  );
+  const [ogImageBase64, setOgImageBase64] = useState('');
+
+  const [brandingLoading, setBrandingLoading] = useState(false);
+  const [copiedOg, setCopiedOg] = useState(false);
+
+  // Feedback banner
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+
+  // Sinkronkan default config saat dashboard berubah
+  useEffect(() => {
+    setSelectedSession(config.sesi_aktif);
+    const matchedDef = config.daftar_sesi_detail.find((s) => s.nama === config.sesi_aktif);
+    if (matchedDef) {
+      setDurationMinutes(matchedDef.durasi_menit);
+    }
+    setEditableSessions(config.daftar_sesi_detail.map((s) => ({ ...s })));
+    setRadiusMeter(config.radius_meter);
+    setLayarSesi(config.layar_sesi || config.sesi_aktif);
+    setLayarLinkText(config.layar_link_text || '');
+    const currentBarcode = config.layar_barcode_url || '';
+    setLayarBarcodePreview(currentBarcode);
+    setLayarBarcodeUrlInput(currentBarcode.startsWith('data:') ? '' : currentBarcode);
+    setLayarBarcodeBase64('');
+    setEventName(config.nama_kegiatan);
+    setLogoPreview(config.logo_url || DEFAULT_EVENT_LOGO);
+    setLogoUrlInput(config.logo_url.startsWith('data:') ? '' : config.logo_url);
+    const currentOg = config.og_image_url || DEFAULT_EVENT_FLYER;
+    setOgImagePreview(currentOg);
+    setOgImageUrlInput(currentOg.startsWith('data:') ? '' : currentOg);
+  }, [config]);
+
+  const loadRecords = useCallback(async (pin: string, sesi: string) => {
+    setRecordsLoading(true);
+    try {
+      const res = await fetchAdminRecords(pin, sesi);
+      if (res.ok && res.records) {
+        setRecords(res.records);
+      } else if (res.error) {
+        setFeedback({ type: 'error', text: res.error });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memuat daftar presensi.',
+      });
+    } finally {
+      setRecordsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (unlockedPin) {
+      void loadRecords(unlockedPin, filterSesi);
+    }
+  }, [unlockedPin, filterSesi, loadRecords]);
+
+  // URL publik utama & URL khusus /layar
+  const { publicPageUrl, layarPageUrl } = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return {
+        publicPageUrl: 'https://wahdahmakassar.or.id/presensi-musda-v/',
+        layarPageUrl: 'https://wahdahmakassar.or.id/presensi-musda-v/layar',
+      };
+    }
+    const u = new URL(window.location.href);
+    const basePath = u.pathname.replace(/\/(admin|layar)\/?$/i, '/');
+    const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+    u.pathname = normalizedBase;
+    u.searchParams.delete('p');
+    u.searchParams.delete('mode');
+    u.hash = '';
+    const pub = u.toString();
+    const lay = `${pub.replace(/\/$/, '')}/layar`;
+    return { publicPageUrl: pub, layarPageUrl: lay };
+  }, []);
+
+  const ogMetaSnippet = useMemo(() => {
+    const safeTitle = (eventName || config.nama_kegiatan).replace(/"/g, '&quot;');
+    const safeDesc = `Daftar Hadir Peserta • ${EVENT_META.theme} • ${EVENT_META.venue}, ${EVENT_META.dateLabel}.`;
+    const cleanBase = publicPageUrl.replace(/\/$/, '');
+    const rawOg = ogImageUrlInput.trim() || config.og_image_url || DEFAULT_EVENT_FLYER;
+    const safeImage = /^https?:\/\//i.test(rawOg)
+      ? rawOg
+      : rawOg.startsWith('data:')
+        ? `${cleanBase}/${DEFAULT_EVENT_FLYER}`
+        : `${cleanBase}/${rawOg.replace(/^\.?\//, '')}`;
+
+    return `<!-- Open Graph / Preview Link WhatsApp (file terpisah dari Logo, rasio ukuran asli gambar) -->
+<meta property="og:type" content="website" />
+<meta property="og:url" content="${publicPageUrl}" />
+<meta property="og:title" content="${safeTitle}" />
+<meta property="og:description" content="${safeDesc}" />
+<meta property="og:image" content="${safeImage}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="${safeTitle}" />
+<meta name="twitter:description" content="${safeDesc}" />
+<meta name="twitter:image" content="${safeImage}" />`;
+  }, [eventName, config.nama_kegiatan, config.og_image_url, ogImageUrlInput, publicPageUrl]);
+
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return records.filter((rec) => {
+      if (filterStatus !== 'ALL' && rec.status !== filterStatus) return false;
+      if (!q) return true;
+      return (
+        rec.nama_lengkap.toLowerCase().includes(q) ||
+        rec.departemen.toLowerCase().includes(q) ||
+        rec.nomor_wa.toLowerCase().includes(q) ||
+        rec.desa_kelurahan.toLowerCase().includes(q) ||
+        rec.kecamatan.toLowerCase().includes(q)
+      );
+    });
+  }, [records, filterStatus, searchQuery]);
+
+  const selectedSessionSummary = useMemo(() => {
+    if (filterSesi === 'ALL') {
+      const validCount = records.filter((r) => r.status === 'VALID').length;
+      const luarCount = records.filter((r) => r.status === 'DI LUAR LOKASI').length;
+      return {
+        label: 'Semua Sesi',
+        hadirValid: validCount,
+        luarLokasi: luarCount,
+        totalTercatat: records.length,
+        persentase: dashboard.persentase_sesi_aktif,
+      };
+    }
+    const recap = dashboard.rekap_sesi.find((s) => s.nama === filterSesi);
+    return {
+      label: filterSesi,
+      hadirValid: recap ? recap.hadir_valid : records.filter((r) => r.status === 'VALID').length,
+      luarLokasi: recap
+        ? recap.luar_lokasi
+        : records.filter((r) => r.status === 'DI LUAR LOKASI').length,
+      totalTercatat: records.length,
+      persentase: recap ? recap.persentase : 0,
+    };
+  }, [filterSesi, records, dashboard.rekap_sesi, dashboard.persentase_sesi_aktif]);
+
+  // Download file Code.gs langsung dari halaman Admin
+  const handleDownloadCodeGs = () => {
+    const blob = new Blob([codeGsRaw], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Code.gs';
+    a.click();
+    URL.revokeObjectURL(url);
+    setFeedback({
+      type: 'success',
+      text: 'File Code.gs berhasil diunduh. Salin isinya ke Google Apps Script lalu Deploy ulang sebagai Web App.',
+    });
+  };
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = pinInput.trim();
+    if (!cleaned) {
+      setPinError('Masukkan PIN Admin terlebih dahulu.');
+      return;
+    }
+    const check = await fetchAdminRecords(cleaned, filterSesi);
+    if (!check.ok) {
+      setPinError(check.error || 'PIN Admin tidak valid.');
+      return;
+    }
+    setUnlockedPin(cleaned);
+    setRecords(check.records || []);
+    setPinError(null);
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Waktu',
+      'Sesi',
+      'ID Peserta',
+      'Nama Lengkap',
+      'Departemen',
+      'Nomor WA',
+      'Status',
+      'Jarak (m)',
+      'Desa/Kelurahan',
+      'Kecamatan',
+      'Kabupaten/Kota',
+      'Provinsi',
+    ];
+    const escapeCsv = (val: string | number) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const rows = filteredRecords.map((r) =>
+      [
+        formatDateTimeId(r.timestamp),
+        r.sesi,
+        r.id_peserta,
+        r.nama_lengkap,
+        r.departemen,
+        r.nomor_wa,
+        r.status,
+        r.jarak_meter,
+        r.desa_kelurahan,
+        r.kecamatan,
+        r.kabupaten_kota,
+        r.provinsi,
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeFileSesi = filterSesi.replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase();
+    a.download = `rekap_presensi_${safeFileSesi}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSelectSessionForActivation = (sesiName: string) => {
+    setSelectedSession(sesiName);
+    const found = config.daftar_sesi_detail.find((s) => s.nama === sesiName);
+    if (found && found.durasi_menit > 0) {
+      setDurationMinutes(found.durasi_menit);
+    }
+  };
+
+  const handleActivateSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    setSessionLoading(true);
+    setFeedback(null);
+    try {
+      const res = await adminSetSession(
+        unlockedPin,
+        selectedSession,
+        Math.max(1, Number(durationMinutes) || 30),
+        Math.max(10, Number(radiusMeter) || 150)
+      );
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal mengaktifkan sesi.' });
+      } else {
+        if (res.dashboard) onDashboardUpdate(res.dashboard);
+        setFeedback({
+          type: 'success',
+          text: res.message || 'Sesi aktif dan timer berhasil diperbarui.',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan sesi.',
+      });
+    } finally {
+      setSessionLoading(false);
+    }
+  };
+
+  // Kelola Tambah / Edit / Hapus Sesi Pleno
+  const handleUpdateEditableSession = (
+    idx: number,
+    field: keyof SessionDefinition,
+    value: string | number
+  ) => {
+    setEditableSessions((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const handleAddSessionRow = () => {
+    const nextNum = editableSessions.length + 1;
+    setEditableSessions((prev) => [
+      ...prev,
+      {
+        nama: `Sidang Pleno Tambahan ${nextNum}`,
+        waktu: '',
+        durasi_menit: 30,
+      },
+    ]);
+  };
+
+  const handleRemoveSessionRow = (idx: number) => {
+    if (editableSessions.length <= 1) return;
+    setEditableSessions((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleSaveSessionsList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    const validRows = editableSessions.filter((s) => s.nama.trim().length > 0);
+    if (validRows.length === 0) {
+      setFeedback({ type: 'error', text: 'Minimal harus ada 1 sesi/pleno.' });
+      return;
+    }
+    setSessionsSaving(true);
+    setFeedback(null);
+    try {
+      const res = await adminSaveSessions(unlockedPin, validRows);
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal menyimpan daftar sesi.' });
+      } else {
+        if (res.dashboard) onDashboardUpdate(res.dashboard);
+        setFeedback({
+          type: 'success',
+          text: res.message || 'Daftar sesi dan durasi berhasil disimpan.',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan daftar sesi.',
+      });
+    } finally {
+      setSessionsSaving(false);
+    }
+  };
+
+  // Upload Barcode khusus /layar
+  const handleUploadLayarBarcode = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 720);
+      setLayarBarcodeBase64(dataUrl);
+      setLayarBarcodePreview(dataUrl);
+      setLayarBarcodeUrlInput('');
+      setFeedback({
+        type: 'success',
+        text: `Gambar barcode "${file.name}" siap disimpan untuk tampilan /layar.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memproses gambar barcode.',
+      });
+    }
+  };
+
+  const handleSaveLayarConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    setLayarSaving(true);
+    setFeedback(null);
+    try {
+      const res = await adminSaveLayar(
+        unlockedPin,
+        layarSesi,
+        layarLinkText.trim(),
+        layarBarcodeBase64 ? '' : layarBarcodeUrlInput.trim(),
+        layarBarcodeBase64 || undefined
+      );
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal menyimpan pengaturan layar.' });
+      } else {
+        if (res.dashboard) onDashboardUpdate(res.dashboard);
+        setFeedback({
+          type: 'success',
+          text: res.message || 'Pengaturan tampilan /layar berhasil disimpan.',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan layar.',
+      });
+    } finally {
+      setLayarSaving(false);
+    }
+  };
+
+  const handleCopyLayarLink = async () => {
+    try {
+      await navigator.clipboard.writeText(layarPageUrl);
+      setCopiedLayarUrl(true);
+      window.setTimeout(() => setCopiedLayarUrl(false), 2400);
+    } catch {
+      setFeedback({ type: 'error', text: 'Gagal menyalin link /layar.' });
+    }
+  };
+
+  const handleResetDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    if (!resetWa.trim()) {
+      setFeedback({ type: 'error', text: 'Masukkan Nomor WhatsApp peserta yang akan di-reset.' });
+      return;
+    }
+    setResetLoading(true);
+    setFeedback(null);
+    try {
+      const res = await adminResetDevice(unlockedPin, resetWa.trim());
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal mereset kunci perangkat.' });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: res.message || 'Kunci perangkat peserta berhasil di-reset.',
+        });
+        setResetWa('');
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menghubungi backend.',
+      });
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const handleClearLocalCache = () => {
+    clearLocalParticipantCache();
+    onLocalCacheCleared();
+    setFeedback({
+      type: 'success',
+      text: 'Data tersimpan di browser perangkat ini berhasil dibersihkan.',
+    });
+  };
+
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 400);
+      setLogoBase64(dataUrl);
+      setLogoPreview(dataUrl);
+      setLogoUrlInput('');
+      setFeedback({
+        type: 'success',
+        text: `File logo "${file.name}" siap disimpan (tidak mengubah gambar preview link WA).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memproses file logo.',
+      });
+    }
+  };
+
+  const handleUploadOgImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 900);
+      setOgImageBase64(dataUrl);
+      setOgImagePreview(dataUrl);
+      setOgImageUrlInput('');
+      setFeedback({
+        type: 'success',
+        text: `File preview link WA "${file.name}" siap disimpan dengan ukuran rasio asli (terpisah dari Logo).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memproses file preview WhatsApp.',
+      });
+    }
+  };
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    if (!eventName.trim()) {
+      setFeedback({ type: 'error', text: 'Nama Kegiatan tidak boleh kosong.' });
+      return;
+    }
+    setBrandingLoading(true);
+    setFeedback(null);
+    try {
+      const res = await adminSaveBranding(
+        unlockedPin,
+        eventName.trim(),
+        logoBase64 ? '' : logoUrlInput.trim(),
+        logoBase64 || undefined,
+        ogImageBase64 ? '' : ogImageUrlInput.trim(),
+        ogImageBase64 || undefined
+      );
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal menyimpan pengaturan.' });
+      } else {
+        const finalLogo = res.logo_url ?? (logoBase64 || logoUrlInput.trim());
+        updateDocumentFavicon(finalLogo);
+        if (res.dashboard) onDashboardUpdate(res.dashboard);
+        setFeedback({
+          type: 'success',
+          text:
+            res.message ||
+            'Logo, Favicon, dan Gambar Preview Link WhatsApp berhasil diperbarui secara terpisah.',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.',
+      });
+    } finally {
+      setBrandingLoading(false);
+    }
+  };
+
+  const handleCopyOgTags = async () => {
+    try {
+      await navigator.clipboard.writeText(ogMetaSnippet);
+      setCopiedOg(true);
+      window.setTimeout(() => setCopiedOg(false), 2400);
+    } catch {
+      setFeedback({ type: 'error', text: 'Gagal menyalin ke clipboard.' });
+    }
+  };
+
+  // Layar Login PIN Admin
+  if (!unlockedPin) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6">
+        <div className="bento-card-elevated rounded-2xl max-w-md w-full p-6 sm:p-7 space-y-6">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#0F7B8E]">
+                Halaman Khusus Panitia (/admin)
+              </p>
+              <h1 className="text-xl font-black musda-title-gradient">Panel Admin Musda V</h1>
+              <p className="text-xs text-[#567682]">
+                Masukkan PIN Admin untuk melihat hasil presensi per sesi dan mengatur kegiatan.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={(e) => void handleUnlock(e)} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="admin-pin-input" className="block text-xs font-bold text-[#0F2C35]">
+                PIN Admin
+              </label>
+              <input
+                id="admin-pin-input"
+                type="password"
+                inputMode="numeric"
+                autoFocus
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value);
+                  setPinError(null);
+                }}
+                placeholder="Masukkan PIN"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-center text-lg font-extrabold tracking-[0.35em] text-[#0F2C35] focus:outline-none tabular-nums"
+              />
+              {demoMode ? (
+                <p className="text-[11px] text-center text-[#567682]">
+                  PIN default: <strong className="text-[#0F7B8E] tabular-nums">2026</strong>
+                </p>
+              ) : null}
+            </div>
+
+            {pinError ? (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{pinError}</span>
+              </div>
+            ) : null}
+
+            <button
+              type="submit"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span>Masuk Halaman Admin</span>
+            </button>
+          </form>
+
+          <div className="pt-2 border-t border-[#E3EFF3] text-center">
+            <button
+              type="button"
+              onClick={onGoPublic}
+              className="text-xs font-semibold text-[#567682] hover:text-[#0F7B8E] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Kembali ke Halaman Daftar Hadir Peserta</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const resolvedOgPreview = resolvePublicAsset(ogImagePreview || DEFAULT_EVENT_FLYER);
+  const resolvedLayarBarcode = layarBarcodePreview ? resolvePublicAsset(layarBarcodePreview) : '';
+  const previewLayarLink =
+    layarLinkText.trim() || publicPageUrl.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  const previewLayarQrValue = layarLinkText.trim()
+    ? /^https?:\/\//i.test(layarLinkText.trim())
+      ? layarLinkText.trim()
+      : `https://${layarLinkText.trim()}`
+    : publicPageUrl;
+  const previewLayarRecap = dashboard.rekap_sesi.find((s) => s.nama === layarSesi);
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Header Admin */}
+      <header className="w-full max-w-6xl mx-auto px-4 pt-5 pb-4 sm:px-6">
+        <div className="bento-card-elevated rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold tracking-[0.12em] uppercase text-[#0F7B8E] flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span>Panel Admin Panitia</span>
+              </p>
+              <h1 className="text-lg sm:text-xl font-black musda-title-gradient truncate">
+                {EVENT_META.shortTitle}
+              </h1>
+              <p className="text-xs font-semibold text-[#567682] truncate">
+                {config.nama_kegiatan}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadCodeGs}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+              title="Unduh file backend Code.gs terbaru untuk Google Apps Script"
+            >
+              <FileCode2 className="w-4 h-4 shrink-0" />
+              <span>Download Code.gs</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenProjector}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+            >
+              <Monitor className="w-4 h-4 shrink-0" />
+              <span>Buka /layar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onGoPublic}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F9FB] border border-[#CBE0E7] text-[#0F2C35] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>Halaman Peserta</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setUnlockedPin(null);
+                setPinInput('');
+              }}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-700 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+              title="Kunci Panel Admin"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Keluar</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Admin */}
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 pb-10 sm:px-6 space-y-5">
+        {/* Navigasi 5 Tab */}
+        <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 p-1.5 rounded-2xl bento-card">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('results');
+              setFeedback(null);
+            }}
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'results'
+                ? 'bg-[#0F7B8E] text-white shadow-sm'
+                : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 shrink-0" />
+            <span>Hasil Per Sesi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('session');
+              setFeedback(null);
+            }}
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'session'
+                ? 'bg-[#0F7B8E] text-white shadow-sm'
+                : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
+            }`}
+          >
+            <Clock className="w-4 h-4 shrink-0" />
+            <span>Sesi & Timer</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('layar');
+              setFeedback(null);
+            }}
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'layar'
+                ? 'bg-[#0F7B8E] text-white shadow-sm'
+                : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
+            }`}
+          >
+            <QrCode className="w-4 h-4 shrink-0" />
+            <span>Layar (/layar)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('device');
+              setFeedback(null);
+            }}
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'device'
+                ? 'bg-[#0F7B8E] text-white shadow-sm'
+                : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
+            }`}
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span>Reset Perangkat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('branding');
+              setFeedback(null);
+            }}
+            className={`col-span-2 sm:col-span-1 min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'branding'
+                ? 'bg-[#0F7B8E] text-white shadow-sm'
+                : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
+            }`}
+          >
+            <Palette className="w-4 h-4 shrink-0" />
+            <span>Logo & Preview WA</span>
+          </button>
+        </nav>
+
+        {/* Umpan Balik */}
+        {feedback ? (
+          <div
+            className={`rounded-xl px-4 py-3 text-xs font-semibold flex items-start gap-2.5 border ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-red-50 border-red-200 text-red-900'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        ) : null}
+
+        {/* ============================================================
+            TAB 1: HASIL PRESENSI PER SESI
+           ============================================================ */}
+        {activeTab === 'results' ? (
+          <div className="space-y-5">
+            {/* Ringkasan KPI Sesi Terpilih */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="bento-card rounded-2xl p-4 space-y-1">
+                <p className="text-xs font-semibold text-[#567682] flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
+                  <span>Total Terdaftar</span>
+                </p>
+                <p className="text-2xl sm:text-3xl font-extrabold text-[#0F2C35] tabular-nums">
+                  {dashboard.total_terdaftar}
+                </p>
+              </div>
+
+              <div className="bento-card rounded-2xl p-4 space-y-1">
+                <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Hadir Sah (VALID)</span>
+                </p>
+                <p className="text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums">
+                  {selectedSessionSummary.hadirValid}
+                </p>
+              </div>
+
+              <div className="bento-card rounded-2xl p-4 space-y-1">
+                <p className="text-xs font-semibold text-amber-700 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Di Luar Lokasi</span>
+                </p>
+                <p className="text-2xl sm:text-3xl font-extrabold text-amber-600 tabular-nums">
+                  {selectedSessionSummary.luarLokasi}
+                </p>
+              </div>
+
+              <div className="bento-card rounded-2xl p-4 space-y-1">
+                <p className="text-xs font-semibold text-[#0F7B8E]">Persentase Sesi</p>
+                <p className="text-2xl sm:text-3xl font-extrabold text-[#0F7B8E] tabular-nums">
+                  {selectedSessionSummary.persentase.toFixed(1)}%
+                </p>
+              </div>
+            </div>
+
+            {/* Filter Sesi, Pencarian & Export CSV */}
+            <section className="bento-card-elevated rounded-2xl p-5 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+                  <select
+                    aria-label="Filter Sesi Presensi"
+                    value={filterSesi}
+                    onChange={(e) => setFilterSesi(e.target.value)}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-bold text-[#0F2C35] focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Semua Sesi / Pleno</option>
+                    {config.daftar_sesi.map((sesi) => (
+                      <option key={sesi} value={sesi}>
+                        {sesi}
+                        {sesi === config.sesi_aktif ? ' (Aktif)' : ''}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter Status Kehadiran"
+                    value={filterStatus}
+                    onChange={(e) =>
+                      setFilterStatus(e.target.value as 'ALL' | 'VALID' | 'DI LUAR LOKASI')
+                    }
+                    className="min-h-[44px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Semua Status</option>
+                    <option value="VALID">Hadir Sah (VALID)</option>
+                    <option value="DI LUAR LOKASI">Di Luar Lokasi</option>
+                  </select>
+
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-4 h-4 text-[#7899A4] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari nama, departemen, atau no. WA..."
+                      className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void loadRecords(unlockedPin, filterSesi)}
+                    disabled={recordsLoading}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#F3F9FB] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-xs font-bold text-[#0F2C35] flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 text-[#0F7B8E] shrink-0 ${
+                        recordsLoading ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Segarkan</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    disabled={filteredRecords.length === 0}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition disabled:opacity-50"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>Unduh CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Tabel Hasil Presensi */}
+              {recordsLoading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-[#567682]">
+                  <Loader2 className="w-6 h-6 text-[#0F7B8E] animate-spin" />
+                  <span>Memuat daftar kehadiran sesi...</span>
+                </div>
+              ) : filteredRecords.length === 0 ? (
+                <div className="py-12 text-center space-y-1.5">
+                  <p className="text-sm font-bold text-[#0F2C35]">
+                    Belum ada catatan kehadiran untuk filter ini
+                  </p>
+                  <p className="text-xs text-[#567682]">
+                    Pilih sesi lain atau tunggu peserta mengisi daftar hadir.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto -mx-5 px-5">
+                  <table className="w-full text-left border-collapse min-w-[740px]">
+                    <thead>
+                      <tr className="border-b border-[#DCEBF0] text-[11px] font-bold uppercase tracking-wider text-[#567682]">
+                        <th className="py-3 pr-4">Peserta</th>
+                        <th className="py-3 pr-4">Departemen</th>
+                        <th className="py-3 pr-4">Sesi</th>
+                        <th className="py-3 pr-4">Waktu Hadir</th>
+                        <th className="py-3 pr-4">Lokasi & Jarak</th>
+                        <th className="py-3 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EAF3F6] text-xs">
+                      {filteredRecords.map((rec) => {
+                        const isValid = rec.status === 'VALID';
+                        return (
+                          <tr
+                            key={rec.id_presensi}
+                            className="hover:bg-[#F7FBFC] transition-colors"
+                          >
+                            <td className="py-3.5 pr-4">
+                              <p className="font-bold text-[#0F2C35]">{rec.nama_lengkap}</p>
+                              <p className="text-[11px] text-[#567682] tabular-nums">
+                                {rec.nomor_wa} · {rec.id_peserta}
+                              </p>
+                            </td>
+                            <td className="py-3.5 pr-4 text-[#2B4A54] font-medium">
+                              {rec.departemen}
+                            </td>
+                            <td className="py-3.5 pr-4 font-semibold text-[#0F7B8E]">
+                              {rec.sesi}
+                            </td>
+                            <td className="py-3.5 pr-4 text-[#2B4A54] tabular-nums whitespace-nowrap">
+                              {formatDateTimeId(rec.timestamp)}
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              <p className="text-[#0F2C35] font-medium">
+                                {rec.desa_kelurahan}, {rec.kecamatan}
+                              </p>
+                              <p className="text-[11px] text-[#567682] tabular-nums">
+                                {rec.kabupaten_kota} · {formatDistanceId(rec.jarak_meter)}
+                              </p>
+                            </td>
+                            <td className="py-3.5 text-right whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                                  isValid
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {isValid ? 'HADIR SAH' : 'DI LUAR LOKASI'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        ) : null}
+
+        {/* ============================================================
+            TAB 2: KONTROL SESI AKTIF, TIMER & KELOLA RUNDOWN SESI
+           ============================================================ */}
+        {activeTab === 'session' ? (
+          <div className="space-y-6">
+            {/* Kartu 1: Aktifkan Sesi & Timer */}
+            <form
+              onSubmit={(e) => void handleActivateSession(e)}
+              className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
+            >
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-[#0F2C35]">
+                  Aktifkan Sesi / Pleno & Atur Waktu Countdown
+                </h2>
+                <p className="text-xs text-[#567682] leading-relaxed">
+                  Saat memilih sesi di bawah, durasi otomatis mengikuti jadwal Rundown Acara Musda V, namun tetap bebas Anda sesuaikan sebelum diaktifkan.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="admin-select-sesi"
+                  className="block text-xs font-bold text-[#0F2C35]"
+                >
+                  Pilih Sesi / Pleno Aktif
+                </label>
+                <select
+                  id="admin-select-sesi"
+                  value={selectedSession}
+                  onChange={(e) => handleSelectSessionForActivation(e.target.value)}
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold text-[#0F2C35] focus:outline-none"
+                >
+                  {config.daftar_sesi_detail.map((sesi) => (
+                    <option key={sesi.nama} value={sesi.nama}>
+                      {sesi.nama}
+                      {sesi.waktu ? ` (${sesi.waktu})` : ''} — {sesi.durasi_menit} mnt
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label htmlFor="admin-durasi" className="block text-xs font-bold text-[#0F2C35]">
+                    Durasi Presensi (Menit)
+                  </label>
+                  <input
+                    id="admin-durasi"
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                  />
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[15, 30, 45, 60, 90].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDurationMinutes(preset)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] tabular-nums font-bold border cursor-pointer transition ${
+                          durationMinutes === preset
+                            ? 'bg-[#0F7B8E] border-[#0F7B8E] text-white'
+                            : 'bg-white border-[#CBE0E7] text-[#4C6B76] hover:text-[#0F2C35]'
+                        }`}
+                      >
+                        {preset} mnt
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="admin-radius" className="block text-xs font-bold text-[#0F2C35]">
+                    Radius Lokasi Acara (Meter)
+                  </label>
+                  <input
+                    id="admin-radius"
+                    type="number"
+                    min={10}
+                    max={10000}
+                    value={radiusMeter}
+                    onChange={(e) => setRadiusMeter(Number(e.target.value))}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                  />
+                  <p className="text-[11px] text-[#567682]">
+                    Disarankan 100 – 250 m untuk area hotel/gedung pertemuan.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={sessionLoading}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
+              >
+                {sessionLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Clock className="w-4 h-4 shrink-0" />
+                )}
+                <span>Aktifkan Sesi & Mulai Countdown</span>
+              </button>
+            </form>
+
+            {/* Kartu 2: Kelola Daftar Sesi & Durasi (Tambah / Edit / Hapus) */}
+            <form
+              onSubmit={(e) => void handleSaveSessionsList(e)}
+              className="bento-card rounded-2xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="text-base font-extrabold text-[#0F2C35]">
+                    Kelola Daftar Sesi Pleno & Durasi Rundown
+                  </h2>
+                  <p className="text-xs text-[#567682] leading-relaxed">
+                    Tambah, ubah nama pleno, jadwal waktu, atau durasi default masing-masing sesi sesuai kebutuhan Musda V.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddSessionRow}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F4FAFC] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-[#0F7B8E] text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer transition"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Tambah Sesi</span>
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {editableSessions.map((sesi, index) => (
+                  <div
+                    key={`sesi-row-${index}`}
+                    className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+                  >
+                    <div className="md:col-span-6 space-y-1">
+                      <label className="block text-[11px] font-bold text-[#567682]">
+                        Nama Sesi / Pleno #{index + 1}
+                      </label>
+                      <input
+                        type="text"
+                        value={sesi.nama}
+                        onChange={(e) => handleUpdateEditableSession(index, 'nama', e.target.value)}
+                        placeholder="Contoh: Sidang Pleno I • Pembahasan Tatib"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="md:col-span-3 space-y-1">
+                      <label className="block text-[11px] font-bold text-[#567682]">
+                        Waktu Rundown
+                      </label>
+                      <input
+                        type="text"
+                        value={sesi.waktu || ''}
+                        onChange={(e) =>
+                          handleUpdateEditableSession(index, 'waktu', e.target.value)
+                        }
+                        placeholder="07.00 - 08.30"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold tabular-nums text-[#0F2C35] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2 space-y-1">
+                      <label className="block text-[11px] font-bold text-[#567682]">
+                        Durasi (Mnt)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={720}
+                        value={sesi.durasi_menit}
+                        onChange={(e) =>
+                          handleUpdateEditableSession(
+                            index,
+                            'durasi_menit',
+                            Math.max(1, Number(e.target.value) || 30)
+                          )
+                        }
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="md:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSessionRow(index)}
+                        disabled={editableSessions.length <= 1}
+                        title="Hapus Sesi"
+                        className="min-h-[42px] min-w-[42px] rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-600 flex items-center justify-center cursor-pointer transition disabled:opacity-40"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                disabled={sessionsSaving}
+                className="w-full min-h-[46px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
+              >
+                {sessionsSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Save className="w-4 h-4 shrink-0" />
+                )}
+                <span>Simpan Perubahan Daftar Sesi</span>
+              </button>
+            </form>
+          </div>
+        ) : null}
+
+        {/* ============================================================
+            TAB 3: PENGATURAN LAYAR FULLSCREEN (/layar)
+           ============================================================ */}
+        {activeTab === 'layar' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <form
+              onSubmit={(e) => void handleSaveLayarConfig(e)}
+              className="lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
+            >
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-[#0F2C35]">
+                  Pengaturan Tampilan Layar Proyektor (/layar)
+                </h2>
+                <p className="text-xs text-[#567682] leading-relaxed">
+                  Halaman khusus <strong className="text-[#0F2C35]">/layar</strong> otomatis masuk mode fullscreen berlatar bersih putih agar jelas terbaca banyak peserta di layar kecil.
+                </p>
+              </div>
+
+              {/* Pilih Pleno yang Ditampilkan Jumlah Pesertanya di /layar */}
+              <div className="space-y-2">
+                <label htmlFor="admin-layar-sesi" className="block text-xs font-bold text-[#0F2C35]">
+                  Pleno / Sesi yang Ditampilkan di /layar
+                </label>
+                <select
+                  id="admin-layar-sesi"
+                  value={layarSesi}
+                  onChange={(e) => setLayarSesi(e.target.value)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold text-[#0F2C35] focus:outline-none"
+                >
+                  {config.daftar_sesi_detail.map((sesi) => (
+                    <option key={sesi.nama} value={sesi.nama}>
+                      {sesi.nama}
+                      {sesi.nama === config.sesi_aktif ? ' (Sesi Aktif)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-[#567682]">
+                  Jumlah peserta hadir di /layar akan otomatis mengikuti pleno yang dipilih di sini.
+                </p>
+              </div>
+
+              {/* Alamat Link yang Ditampilkan di Bawah Barcode */}
+              <div className="space-y-2">
+                <label htmlFor="admin-layar-link" className="block text-xs font-bold text-[#0F2C35]">
+                  Alamat Link Presensi (Ditampilkan Besar di /layar)
+                </label>
+                <input
+                  id="admin-layar-link"
+                  type="text"
+                  value={layarLinkText}
+                  onChange={(e) => setLayarLinkText(e.target.value)}
+                  placeholder="Contoh: musda.wahdahmakassar.or.id atau s.id/presensi-musda5"
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                />
+                <p className="text-[11px] text-[#567682]">
+                  Jika dikosongkan, otomatis menampilkan alamat domain halaman presensi utama saat ini.
+                </p>
+              </div>
+
+              {/* Upload / Link Gambar Barcode */}
+              <div className="space-y-3 pt-4 border-t border-[#E3EFF3]">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#0F2C35]">
+                    Gambar Barcode / QR Code
+                  </h3>
+                  <p className="text-xs text-[#567682]">
+                    Anda bisa mengunggah gambar barcode sendiri, atau biarkan kosong untuk menggunakan QR Code otomatis dari alamat link di atas.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition">
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>Upload Gambar Barcode</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      onChange={(e) => void handleUploadLayarBarcode(e)}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {layarBarcodePreview ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLayarBarcodePreview('');
+                        setLayarBarcodeUrlInput('');
+                        setLayarBarcodeBase64('');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#F3F9FB] border border-[#CBE0E7] text-xs font-semibold text-[#0F2C35] cursor-pointer transition"
+                    >
+                      Gunakan QR Otomatis
+                    </button>
+                  ) : null}
+                </div>
+
+                <input
+                  type="text"
+                  value={layarBarcodeUrlInput}
+                  onChange={(e) => {
+                    setLayarBarcodeUrlInput(e.target.value);
+                    setLayarBarcodeBase64('');
+                    setLayarBarcodePreview(e.target.value.trim());
+                  }}
+                  placeholder="Atau tempel URL gambar barcode (https://...)"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button
+                  type="submit"
+                  disabled={layarSaving}
+                  className="flex-1 min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
+                >
+                  {layarSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Save className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>Simpan Pengaturan Layar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenProjector}
+                  className="min-h-[48px] px-4 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-extrabold text-sm flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer"
+                >
+                  <Monitor className="w-4 h-4 shrink-0" />
+                  <span>Buka /layar Fullscreen</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Preview Mini /layar & Salin URL Khusus */}
+            <div className="lg:col-span-5 bento-card rounded-2xl p-5 space-y-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-[#0F2C35]">
+                  Pratinjau Layar Bersih (/layar)
+                </h3>
+                <p className="text-xs text-[#567682]">
+                  Tampilan otomatis fullscreen saat dibuka, bisa ditutup via tombol pojok kanan bawah atau tombol Esc.
+                </p>
+              </div>
+
+              {/* Simulasi Layar Putih Bersih */}
+              <div className="rounded-2xl bg-white border-2 border-[#D4E7EE] overflow-hidden shadow-sm">
+                <div className="h-1.5 bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316]" />
+                <div className="p-4 space-y-3 text-center">
+                  <div className="flex items-center justify-center gap-2.5">
+                    <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="sm" />
+                    <div className="text-left min-w-0">
+                      <p className="text-[9px] font-bold uppercase text-[#0F7B8E] truncate">
+                        {EVENT_META.organization}
+                      </p>
+                      <p className="text-xs font-black text-[#0F2C35] truncate">
+                        {config.nama_kegiatan}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#FFF7ED] border border-[#FDBA74] px-3 py-2">
+                    <p className="text-[11px] font-extrabold text-[#0F2C35] leading-snug">
+                      {layarSesi}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 items-center pt-1">
+                    <div className="flex flex-col items-center gap-1.5">
+                      <div className="p-2 rounded-xl border-2 border-[#0F7B8E] bg-white inline-flex">
+                        {resolvedLayarBarcode ? (
+                          <img
+                            src={resolvedLayarBarcode}
+                            alt="Preview Barcode"
+                            className="w-24 h-24 object-contain"
+                          />
+                        ) : (
+                          <QRCodeSVG value={previewLayarQrValue} size={96} />
+                        )}
+                      </div>
+                      <p className="text-[10px] font-black text-[#0F7B8E] break-all leading-tight">
+                        {previewLayarLink}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3 space-y-1">
+                      <p className="text-[9px] font-bold uppercase text-[#0F7B8E]">Peserta Hadir</p>
+                      <p className="tabular-nums text-3xl font-black text-[#0F2C35] leading-none">
+                        {previewLayarRecap ? previewLayarRecap.hadir_valid : 0}
+                      </p>
+                      <p className="tabular-nums text-[10px] font-bold text-[#567682]">
+                        / {dashboard.total_terdaftar} ({previewLayarRecap ? previewLayarRecap.persentase.toFixed(0) : 0}%)
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Link Khusus /layar */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold text-[#0F2C35]">Alamat Link Khusus Layar:</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={layarPageUrl}
+                    className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#F4FAFC] border border-[#CBE0E7] text-xs font-bold text-[#0F7B8E] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLayarLink()}
+                    className="min-h-[40px] px-3 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                  >
+                    {copiedLayarUrl ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                        <span>Disalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ============================================================
+            TAB 4: RESET PERANGKAT PESERTA
+           ============================================================ */}
+        {activeTab === 'device' ? (
+          <div className="max-w-2xl space-y-5">
+            <form
+              onSubmit={(e) => void handleResetDevice(e)}
+              className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-[#0F2C35]">
+                  Reset Kunci HP Peserta
+                </h2>
+                <p className="text-xs text-[#567682] leading-relaxed">
+                  Gunakan fitur ini jika ada peserta yang berganti HP sehingga nomor WhatsApp-nya dapat digunakan kembali di HP baru.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="admin-reset-wa" className="block text-xs font-bold text-[#0F2C35]">
+                  Nomor WhatsApp Peserta
+                </label>
+                <input
+                  id="admin-reset-wa"
+                  type="tel"
+                  value={resetWa}
+                  onChange={(e) => setResetWa(e.target.value)}
+                  placeholder="Contoh: 081234567890"
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold tabular-nums text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={resetLoading}
+                className="w-full min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
+              >
+                {resetLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <RefreshCw className="w-4 h-4 shrink-0" />
+                )}
+                <span>Reset Kunci Perangkat</span>
+              </button>
+            </form>
+
+            <div className="bento-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-[#0F2C35]">
+                  Bersihkan Data Uji Coba di HP Ini
+                </h3>
+                <p className="text-xs text-[#567682] leading-relaxed">
+                  Menghapus nomor WA tersimpan dan bukti hadir di browser perangkat ini untuk pengujian.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearLocalCache}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>Reset Penyimpanan Lokal</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ============================================================
+            TAB 5: LOGO (TERPISAH) & PREVIEW LINK WHATSAPP (UKURAN ASLI)
+           ============================================================ */}
+        {activeTab === 'branding' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <form
+              onSubmit={(e) => void handleSaveBranding(e)}
+              className="lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-6"
+            >
+              {/* Nama Kegiatan */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="admin-nama-kegiatan"
+                  className="block text-xs font-bold text-[#0F2C35]"
+                >
+                  Nama Kegiatan
+                </label>
+                <input
+                  id="admin-nama-kegiatan"
+                  type="text"
+                  value={eventName}
+                  onChange={(e) => setEventName(e.target.value)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold text-[#0F2C35] focus:outline-none"
+                />
+              </div>
+
+              {/* FILE 1: LOGO KEGIATAN (TERPISAH) */}
+              <div className="space-y-3 pt-4 border-t border-[#E3EFF3]">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#0F2C35]">
+                    1. File Logo Kegiatan (Header & Favicon)
+                  </h3>
+                  <p className="text-xs text-[#567682]">
+                    File ini khusus untuk logo di bagian atas halaman, bukti hadir, layar proyektor, dan ikon tab browser.
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+                  <BrandLogo logoUrl={logoPreview} alt={eventName} size="lg" />
+
+                  <div className="flex-1 space-y-2.5">
+                    <div className="flex flex-wrap gap-2">
+                      <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition">
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span>Upload File Logo</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={(e) => void handleUploadLogo(e)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      {logoPreview !== DEFAULT_EVENT_LOGO ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLogoPreview(DEFAULT_EVENT_LOGO);
+                            setLogoUrlInput(DEFAULT_EVENT_LOGO);
+                            setLogoBase64('');
+                          }}
+                          className="min-h-[40px] px-3 py-2 rounded-xl bg-[#F3F9FB] border border-[#CBE0E7] text-xs font-semibold text-[#0F2C35] cursor-pointer transition"
+                        >
+                          Reset ke Logo Wahdah
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={logoUrlInput}
+                      onChange={(e) => {
+                        setLogoUrlInput(e.target.value);
+                        setLogoBase64('');
+                        setLogoPreview(e.target.value || DEFAULT_EVENT_LOGO);
+                      }}
+                      placeholder="Atau tempel URL logo publik (https://...)"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* FILE 2: GAMBAR PREVIEW LINK WHATSAPP (TERPISAH DARI LOGO) */}
+              <div className="space-y-3 pt-4 border-t border-[#E3EFF3]">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#0F2C35]">
+                    2. File Gambar Preview Link WhatsApp (Terpisah dari Logo)
+                  </h3>
+                  <p className="text-xs text-[#567682]">
+                    File ini khusus untuk thumbnail saat link dibagikan di WhatsApp. Ditampilkan mengikuti proporsi ukuran asli gambar.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition">
+                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>Upload Gambar Preview WA</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handleUploadOgImage(e)}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {ogImagePreview !== DEFAULT_EVENT_FLYER ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOgImagePreview(DEFAULT_EVENT_FLYER);
+                        setOgImageUrlInput(DEFAULT_EVENT_FLYER);
+                        setOgImageBase64('');
+                      }}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#F3F9FB] border border-[#CBE0E7] text-xs font-semibold text-[#0F2C35] cursor-pointer transition"
+                    >
+                      Reset ke Flyer Musda V
+                    </button>
+                  ) : null}
+                </div>
+
+                <input
+                  type="text"
+                  value={ogImageUrlInput}
+                  onChange={(e) => {
+                    setOgImageUrlInput(e.target.value);
+                    setOgImageBase64('');
+                    setOgImagePreview(e.target.value || DEFAULT_EVENT_FLYER);
+                  }}
+                  placeholder="Atau tempel URL publik gambar preview WA (https://...)"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={brandingLoading}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
+              >
+                {brandingLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                )}
+                <span>Simpan Logo & Gambar Preview WA</span>
+              </button>
+            </form>
+
+            {/* Preview Kartu Link WhatsApp — Rasio Mengikuti Ukuran Asli Gambar */}
+            <div className="lg:col-span-5 bento-card rounded-2xl p-5 space-y-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-[#0F2C35]">
+                  Simulasi Preview Kartu Link WhatsApp
+                </h3>
+                <p className="text-xs text-[#567682]">
+                  Foto ditampilkan sesuai rasio ukuran gambar aslinya tanpa dipotong.
+                </p>
+              </div>
+
+              <div className="max-w-sm mx-auto rounded-2xl overflow-hidden bg-white border border-[#D4E7EE] shadow-md">
+                <div className="w-full bg-[#F7FBFC]">
+                  <img
+                    src={resolvedOgPreview}
+                    alt="Preview Gambar Link WhatsApp"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto block"
+                  />
+                </div>
+                <div className="p-3.5 space-y-1 bg-[#F4FAFC] border-t border-[#E1EEF2]">
+                  <p className="text-xs font-extrabold text-[#0F2C35] leading-snug">
+                    {eventName || config.nama_kegiatan}
+                  </p>
+                  <p className="text-[11px] text-[#506F7A] leading-relaxed">
+                    {EVENT_META.theme} • {EVENT_META.venue}, {EVENT_META.dateLabel}.
+                  </p>
+                  <p className="text-[10px] font-bold text-[#0F7B8E] truncate pt-0.5">
+                    {publicPageUrl.replace(/^https?:\/\//i, '')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyOgTags()}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#163D49] text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                >
+                  {copiedOg ? (
+                    <>
+                      <Check className="w-4 h-4 text-[#10B981] shrink-0" />
+                      <span>Tag Meta Open Graph Berhasil Disalin!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-[#FB923C] shrink-0" />
+                      <span>Salin Tag Meta Open Graph (og:title, og:image)</span>
+                    </>
+                  )}
+                </button>
+                <p className="text-[11px] text-[#567682] leading-relaxed">
+                  Tempel tag di bagian{' '}
+                  <code className="font-bold text-[#0F2C35]">&lt;head&gt;</code> file{' '}
+                  <code className="font-bold text-[#0F2C35]">index.html</code> GitHub Pages Anda agar foto preview muncul sesuai ukuran aslinya saat link dibagikan di WhatsApp.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </main>
+    </div>
+  );
+};

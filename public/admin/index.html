@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Panel Admin — Musyawarah Daerah V</title>
+    <script>
+      (function () {
+        var l = window.location;
+        var params = new URLSearchParams(l.search);
+        params.set('p', 'admin');
+        var parentPath = l.pathname.replace(/\/admin(?:\/index\.html)?\/?$/i, '/');
+        l.replace(l.origin + parentPath + '?' + params.toString() + (l.hash || ''));
+      })();
+    </script>
+  </head>
+  <body style="background:#FFFFFF;color:#0F2C35;font-family:Montserrat,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+    <p>Membuka halaman admin...</p>
+  </body>
+</html>

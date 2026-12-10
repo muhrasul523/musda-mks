@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mengalihkan — Musyawarah Daerah V</title>
+    <script>
+      (function () {
+        var l = window.location;
+        var cleanPath = l.pathname.replace(/\/+$/, '');
+        var isAdmin = /\/admin$/i.test(cleanPath);
+        var isLayar = /\/layar$/i.test(cleanPath);
+        var segments = cleanPath.split('/').filter(Boolean);
+
+        // Hitung base path repo GitHub Pages (user.github.io/repo/) atau root domain kustom (/)
+        var base = '/';
+        if (l.hostname.endsWith('github.io') && segments.length > 0) {
+          var first = segments[0].toLowerCase();
+          if (first !== 'admin' && first !== 'layar') {
+            base = '/' + segments[0] + '/';
+          }
+        }
+
+        var params = new URLSearchParams(l.search);
+        if (isAdmin) {
+          params.set('p', 'admin');
+        } else if (isLayar) {
+          params.set('p', 'layar');
+        }
+        var queryStr = params.toString() ? '?' + params.toString() : '';
+        l.replace(l.origin + base + queryStr + (l.hash || ''));
+      })();
+    </script>
+  </head>
+  <body style="background:#FFFFFF;color:#0F2C35;font-family:Montserrat,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+    <p>Mengalihkan halaman...</p>
+  </body>
+</html>
