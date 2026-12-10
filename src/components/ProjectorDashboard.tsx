@@ -386,7 +386,10 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
         : 'grid-cols-4';
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
       onClick={handleBackgroundClick}
       className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-white text-[#0F2C35] flex flex-col select-none"
     >
@@ -394,39 +397,39 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
       <div className="h-2 w-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] shrink-0" />
 
       {/* Kontainer Full-Screen 16:9 Landscape (Tanpa Scroll, Selalu Kiri-Kanan) */}
-      <div className="flex-1 w-full h-full px-[2.6vw] py-[2vh] flex flex-col gap-[1.8vh] min-h-0">
+      <div className="flex-1 w-full h-full px-[2.4vw] py-[1.6vh] flex flex-col gap-[1.4vh] min-h-0">
         {/* 1. BARIS HEADER LANDSCAPE: LOGO + NAMA KEGIATAN + NAMA PLENO + WAKTU */}
-        <header className="flex items-center justify-between gap-[2vw] pb-[1.5vh] border-b-2 border-[#E2EEF2] shrink-0">
-          <div className="flex items-center gap-[1.3vw] min-w-0">
-            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
+        <header className="flex items-center justify-between gap-[1.8vw] pb-[1.3vh] border-b-2 border-[#E2EEF2] shrink-0">
+          <div className="flex items-center gap-[1.2vw] min-w-0">
+            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="lg" />
             <div className="min-w-0">
-              <p className="text-[clamp(0.65rem,1.25vh,0.85rem)] font-extrabold tracking-[0.14em] uppercase text-[#0F7B8E] truncate">
+              <p className="text-[clamp(0.85rem,1.85vh,1.3rem)] font-extrabold tracking-[0.12em] uppercase text-[#0F7B8E] truncate">
                 {EVENT_META.organization}
               </p>
-              <h1 className="text-[clamp(1.05rem,2.6vh,1.75rem)] font-black tracking-tight text-[#0F2C35] leading-tight truncate">
+              <h1 className="text-[clamp(1.4rem,3.45vh,2.55rem)] font-black tracking-tight text-[#0F2C35] leading-tight truncate">
                 {config.nama_kegiatan}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-[1.2vw] shrink-0 max-w-[48%]">
-            <div className="rounded-xl bg-[#FFF7ED] border-2 border-[#FDBA74] px-[1.3vw] py-[0.9vh] text-right min-w-0">
-              <p className="text-[clamp(0.55rem,1.1vh,0.72rem)] font-extrabold uppercase tracking-[0.14em] text-[#EA580C]">
+          <div className="flex items-center gap-[1.1vw] shrink-0 max-w-[50%]">
+            <div className="rounded-2xl bg-[#FFF7ED] border-2 border-[#FDBA74] px-[1.3vw] py-[0.85vh] text-right min-w-0">
+              <p className="text-[clamp(0.72rem,1.45vh,1rem)] font-extrabold uppercase tracking-[0.14em] text-[#EA580C]">
                 SESI / PLENO
               </p>
-              <p className="text-[clamp(0.8rem,1.8vh,1.2rem)] font-black text-[#0F2C35] leading-snug line-clamp-2">
+              <p className="text-[clamp(1.05rem,2.5vh,1.85rem)] font-black text-[#0F2C35] leading-snug line-clamp-2">
                 {displayedRecap.nama}
               </p>
             </div>
 
             {isDisplayedSessionActive && !countdown.isExpired ? (
-              <div className="rounded-xl bg-[#F4FAFC] border-2 border-[#D4E7EE] px-[1.1vw] py-[0.9vh] text-right shrink-0">
-                <p className="text-[clamp(0.55rem,1.1vh,0.72rem)] font-bold uppercase tracking-wider text-[#567682] flex items-center justify-end gap-1">
-                  <Clock className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+              <div className="rounded-2xl bg-[#F4FAFC] border-2 border-[#D4E7EE] px-[1.2vw] py-[0.85vh] text-right shrink-0">
+                <p className="text-[clamp(0.72rem,1.45vh,1rem)] font-bold uppercase tracking-wider text-[#567682] flex items-center justify-end gap-1.5">
+                  <Clock className="w-4 h-4 text-[#F97316] shrink-0" />
                   <span>Sisa Waktu</span>
                 </p>
                 <p
-                  className={`tabular-nums text-[clamp(1.1rem,2.5vh,1.75rem)] font-black leading-none mt-1 ${
+                  className={`tabular-nums text-[clamp(1.45rem,3.35vh,2.5rem)] font-black leading-none mt-1 ${
                     countdown.isCritical
                       ? 'text-red-600'
                       : countdown.isWarning
@@ -442,60 +445,60 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
         </header>
 
         {/* 2. BODY UTAMA 16:9 LANDSCAPE: KIRI = QR LEBIH BESAR & LINK | KANAN = ANGKA TOTAL SUPER BESAR + SPOTLIGHT 2 DETIK + SINGKATAN DEPARTEMEN */}
-        <main className="flex-1 grid grid-cols-12 gap-[2.4vw] items-stretch min-h-0">
-          {/* KIRI (5 KOLOM): BARCODE / QR CODE LEBIH BESAR + ALAMAT LINK */}
-          <section className="col-span-5 flex flex-col items-center justify-center text-center gap-[1.8vh] min-h-0">
-            <div className="bg-white p-[1.5vh] rounded-3xl border-[3px] border-[#0F7B8E] shadow-sm inline-flex items-center justify-center">
+        <main className="flex-1 grid grid-cols-12 gap-[2.2vw] items-stretch min-h-0">
+          {/* KIRI (5 KOLOM): BARCODE / QR CODE BESAR + ALAMAT LINK BESAR */}
+          <section className="col-span-5 flex flex-col items-center justify-center text-center gap-[1.5vh] min-h-0">
+            <div className="bg-white p-[1.4vh] rounded-3xl border-[3px] border-[#0F7B8E] shadow-sm inline-flex items-center justify-center">
               {customBarcodeSrc ? (
                 <img
                   src={customBarcodeSrc}
                   alt="Barcode Daftar Hadir"
                   referrerPolicy="no-referrer"
-                  className="w-[min(56vh,34vw)] h-[min(56vh,34vw)] object-contain"
+                  className="w-[min(53vh,33.5vw)] h-[min(53vh,33.5vw)] object-contain"
                 />
               ) : (
                 <QRCodeSVG
                   value={qrTargetUrl}
-                  size={480}
+                  size={520}
                   level="M"
                   bgColor="#FFFFFF"
                   fgColor="#0F2C35"
-                  className="w-[min(56vh,34vw)] h-[min(56vh,34vw)]"
+                  className="w-[min(53vh,33.5vw)] h-[min(53vh,33.5vw)]"
                 />
               )}
             </div>
 
             <div className="w-full space-y-[0.7vh]">
-              <p className="text-[clamp(0.62rem,1.25vh,0.82rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
+              <p className="text-[clamp(0.85rem,1.85vh,1.3rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
                 SCAN BARCODE ATAU BUKA LINK
               </p>
-              <div className="rounded-2xl bg-[#F2FAFC] border-2 border-[#0F7B8E]/40 px-[1.2vw] py-[1.2vh]">
-                <p className="text-[clamp(0.95rem,2.25vw,1.9rem)] font-black text-[#0F7B8E] tracking-tight break-all leading-tight">
+              <div className="rounded-2xl bg-[#F2FAFC] border-2 border-[#0F7B8E]/45 px-[1.2vw] py-[1.3vh]">
+                <p className="text-[clamp(1.2rem,2.65vw,2.55rem)] font-black text-[#0F7B8E] tracking-tight break-all leading-tight">
                   {displayedLinkText}
                 </p>
               </div>
             </div>
           </section>
 
-          {/* KANAN (7 KOLOM): ANGKA TOTAL SUPER BESAR + PROGRES + SPOTLIGHT 2 DETIK DI ATAS | REKAP SINGKATAN DEPARTEMEN KECIL DI BAWAH */}
-          <section className="col-span-7 flex flex-col justify-between gap-[1.6vh] min-h-0">
+          {/* KANAN (7 KOLOM): ANGKA TOTAL MONUMENTAL + PROGRES + SPOTLIGHT 2 DETIK DI ATAS | REKAP SINGKATAN DEPARTEMEN DI BAWAH */}
+          <section className="col-span-7 flex flex-col justify-between gap-[1.3vh] min-h-0">
             {/* Kartu Utama Total Hadir (Angka Super Besar, Rata Tengah, Transisi Odometer Halus) */}
-            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2.2vw] py-[1.8vh] flex flex-col items-center justify-center text-center gap-[1.1vh] min-h-0">
-              <div className="inline-flex items-center justify-center gap-2 text-[clamp(0.78rem,1.65vh,1.08rem)] font-extrabold uppercase tracking-[0.16em] text-[#0F7B8E]">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-live-dot" />
-                <Users className="w-5 h-5 shrink-0" />
+            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2vw] py-[1.4vh] flex flex-col items-center justify-center text-center gap-[0.9vh] min-h-0">
+              <div className="inline-flex items-center justify-center gap-2.5 text-[clamp(1.05rem,2.35vh,1.7rem)] font-extrabold uppercase tracking-[0.15em] text-[#0F7B8E]">
+                <span className="w-3.5 h-3.5 rounded-full bg-emerald-500 animate-live-dot" />
+                <Users className="w-6 h-6 shrink-0" />
                 <span>TOTAL PESERTA HADIR</span>
               </div>
 
               <div className="w-full flex flex-col items-center justify-center">
                 <AnimatedOdometerNumber
                   value={displayedRecap.hadir_valid}
-                  className="text-[clamp(6.8rem,25vh,16rem)] font-black leading-[0.84] tracking-tight text-[#0F2C35] text-center"
+                  className="text-[clamp(8.5rem,29.5vh,20rem)] font-black leading-[0.82] tracking-tight text-[#0F2C35] text-center"
                 />
-                <p className="tabular-nums text-[clamp(1rem,2.25vh,1.6rem)] font-extrabold text-[#567682] mt-[0.9vh]">
+                <p className="tabular-nums text-[clamp(1.35rem,3.1vh,2.35rem)] font-extrabold text-[#567682] mt-[0.8vh]">
                   dari <span className="text-[#0F2C35]">{displayedRecap.total_terdaftar}</span>{' '}
                   Peserta{' '}
-                  <span className="text-[#B5CED7] mx-1.5" aria-hidden="true">
+                  <span className="text-[#B5CED7] mx-2" aria-hidden="true">
                     ·
                   </span>
                   <span className="text-emerald-700 font-black">
@@ -505,7 +508,7 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
               </div>
 
               {/* Garis Progres */}
-              <div className="w-full max-w-[92%] h-[1.6vh] min-h-[11px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5 mt-[0.2vh]">
+              <div className="w-full max-w-[94%] h-[1.9vh] min-h-[13px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5 mt-[0.2vh]">
                 <motion.div
                   className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316]"
                   animate={{ width: `${Math.min(100, displayedRecap.persentase)}%` }}
@@ -514,7 +517,7 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
               </div>
 
               {/* Spotlight 1 Nama Peserta yang Baru Saja Hadir (Tampil 2 Detik, Bergantian 1-per-1) */}
-              <div className="w-full max-w-[92%] h-[5.4vh] min-h-[42px] flex items-center justify-center overflow-hidden">
+              <div className="w-full max-w-[94%] h-[6.4vh] min-h-[50px] flex items-center justify-center overflow-hidden">
                 <AnimatePresence mode="wait">
                   {activeSpotlight ? (
                     <motion.div
@@ -523,13 +526,13 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -16, scale: 0.96 }}
                       transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-                      className="inline-flex items-center justify-center gap-2.5 max-w-full px-4 py-1.5 rounded-2xl bg-emerald-50 border border-emerald-300 shadow-sm"
+                      className="inline-flex items-center justify-center gap-3 max-w-full px-5 py-2 rounded-2xl bg-emerald-50 border-2 border-emerald-300 shadow-sm"
                     >
-                      <UserCheck className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 shrink-0" />
-                      <span className="text-[clamp(0.75rem,1.65vh,1.1rem)] font-black text-[#0F2C35] tracking-wide truncate">
+                      <UserCheck className="w-6 h-6 text-emerald-600 shrink-0" />
+                      <span className="text-[clamp(1.05rem,2.35vh,1.7rem)] font-black text-[#0F2C35] tracking-wide truncate">
                         {activeSpotlight.nama_lengkap}
                       </span>
-                      <span className="px-2 py-0.5 rounded-lg bg-[#0F7B8E] text-white text-[clamp(0.6rem,1.2vh,0.78rem)] font-extrabold tracking-wider shrink-0">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-[#0F7B8E] text-white text-[clamp(0.82rem,1.7vh,1.2rem)] font-extrabold tracking-wider shrink-0">
                         {activeSpotlight.singkatan}
                       </span>
                     </motion.div>
@@ -538,25 +541,29 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
               </div>
             </div>
 
-            {/* Rekap Per Departemen (Singkatan Saja, Ukuran Kecil & Rapi) */}
+            {/* Rekap Per Departemen (Singkatan & Angka Lebih Besar & Mudah Dibaca) */}
             {displayedDeptRecaps.length > 0 ? (
-              <div className="rounded-2xl bg-white border-2 border-[#E2EEF2] px-[1.4vw] py-[1.3vh] space-y-[0.9vh] shrink-0">
-                <p className="text-[clamp(0.58rem,1.15vh,0.76rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
+              <div className="rounded-2xl bg-white border-2 border-[#E2EEF2] px-[1.4vw] py-[1.2vh] space-y-[0.85vh] shrink-0">
+                <p className="text-[clamp(0.8rem,1.65vh,1.15rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
                   KEHADIRAN PER DEPARTEMEN
                 </p>
-                <div className={`grid ${deptGridColsClass} gap-[0.8vw]`}>
+                <div className={`grid ${deptGridColsClass} gap-[0.85vw]`}>
                   {displayedDeptRecaps.map((dept) => (
-                    <div
+                    <motion.div
+                      layout
                       key={dept.departemen}
-                      className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] px-[0.85vw] py-[0.75vh] flex items-center justify-between gap-2 min-w-0"
+                      initial={{ opacity: 0, scale: 0.96 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] px-[0.95vw] py-[0.8vh] flex items-center justify-between gap-2 min-w-0"
                     >
-                      <span className="text-[clamp(0.62rem,1.3vh,0.85rem)] font-extrabold text-[#0F7B8E] tracking-wide truncate">
+                      <span className="text-[clamp(0.88rem,1.95vh,1.38rem)] font-extrabold text-[#0F7B8E] tracking-wide truncate">
                         {dept.singkatan}
                       </span>
-                      <span className="text-[clamp(0.95rem,2vh,1.3rem)] font-black text-[#0F2C35] shrink-0">
+                      <span className="text-[clamp(1.35rem,2.95vh,2.15rem)] font-black text-[#0F2C35] shrink-0">
                         <AnimatedMiniCount value={dept.hadir} />
                       </span>
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
               </div>
@@ -594,6 +601,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
         <X className="w-3.5 h-3.5 shrink-0" />
         <span>Tutup (Esc)</span>
       </button>
-    </div>
+    </motion.div>
   );
 };

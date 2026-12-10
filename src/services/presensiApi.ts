@@ -451,44 +451,53 @@ function normalizeDashboardPayload(data: DashboardData): DashboardData {
             : { nama, waktu: '', durasi_menit: 30, aktif: nama === cfg.sesi_aktif };
         });
 
-  const departments: DepartmentDefinition[] =
-    Array.isArray(cfg.daftar_departemen) && cfg.daftar_departemen.length > 0
-      ? cfg.daftar_departemen.map((d) => ({
-          nama: d.nama,
-          singkatan: (d.singkatan || makeDefaultAbbrev(d.nama)).toUpperCase(),
+  // Gunakan daftar departemen SECARA KETAT sesuai isi sheet "Departemen" (tanpa fallback hardcoded)
+  const departments: DepartmentDefinition[] = Array.isArray(cfg.daftar_departemen)
+    ? cfg.daftar_departemen
+        .map((d) => ({
+          nama: String(d.nama || '').trim(),
+          singkatan: (String(d.singkatan || '').trim() || makeDefaultAbbrev(d.nama || '')).toUpperCase(),
         }))
-      : DEFAULT_DEPARTMENTS.map((d) => ({ ...d }));
+        .filter((d) => d.nama.length > 0)
+    : [];
 
   const deptAbbrevMap: Record<string, string> = {};
+  const allowedDeptSet = new Set<string>();
   departments.forEach((d) => {
     deptAbbrevMap[d.nama] = d.singkatan;
+    allowedDeptSet.add(d.nama);
   });
 
-  const normalizedActiveDept: DepartmentRecap[] = (data.rekap_departemen || []).map((d) => ({
-    ...d,
-    singkatan: d.singkatan || deptAbbrevMap[d.departemen] || makeDefaultAbbrev(d.departemen),
-  }));
+  const normalizedActiveDept: DepartmentRecap[] = departments.map((deptDef) => {
+    const match = (data.rekap_departemen || []).find((r) => r.departemen === deptDef.nama);
+    return {
+      departemen: deptDef.nama,
+      singkatan: deptDef.singkatan,
+      hadir: match ? match.hadir : 0,
+      total: match ? match.total : 0,
+      persentase: match ? match.persentase : 0,
+    };
+  });
 
   const rawPerSesi = data.rekap_departemen_per_sesi || {};
   const normalizedPerSesi: Record<string, DepartmentRecap[]> = {};
   detail.forEach((s) => {
-    const rows = rawPerSesi[s.nama];
-    if (Array.isArray(rows) && rows.length > 0) {
-      normalizedPerSesi[s.nama] = rows.map((d) => ({
-        ...d,
-        singkatan: d.singkatan || deptAbbrevMap[d.departemen] || makeDefaultAbbrev(d.departemen),
-      }));
-    } else if (s.nama === cfg.sesi_aktif && normalizedActiveDept.length > 0) {
-      normalizedPerSesi[s.nama] = normalizedActiveDept;
-    } else {
-      normalizedPerSesi[s.nama] = departments.map((d) => ({
-        departemen: d.nama,
-        singkatan: d.singkatan,
-        hadir: 0,
-        total: 0,
-        persentase: 0,
-      }));
-    }
+    const rows = Array.isArray(rawPerSesi[s.nama]) ? rawPerSesi[s.nama] : [];
+    const filteredRows = rows.filter((r) => allowedDeptSet.has(r.departemen));
+    normalizedPerSesi[s.nama] = departments.map((deptDef) => {
+      const match =
+        filteredRows.find((r) => r.departemen === deptDef.nama) ||
+        (s.nama === cfg.sesi_aktif
+          ? normalizedActiveDept.find((r) => r.departemen === deptDef.nama)
+          : undefined);
+      return {
+        departemen: deptDef.nama,
+        singkatan: deptDef.singkatan,
+        hadir: match ? match.hadir : 0,
+        total: match ? match.total : 0,
+        persentase: match ? match.persentase : 0,
+      };
+    });
   });
 
   const rekapSesiNormalized: SessionRecap[] = (data.rekap_sesi || []).map((sr) => {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
@@ -14,7 +15,6 @@ import {
   FileCode2,
   Image as ImageIcon,
   KeyRound,
-  Loader2,
   LogOut,
   MapPin,
   Monitor,
@@ -60,6 +60,12 @@ import {
 } from '../utils/device';
 import { formatDateTimeId, formatDistanceId } from '../utils/geo';
 import { BrandLogo } from './BrandLogo';
+import {
+  ShimmerTopBar,
+  SMOOTH_EASE,
+  TableSkeletonLoader,
+  WaveDotsLoader,
+} from './SmoothLoader';
 
 interface AdminPageProps {
   dashboard: DashboardData;
@@ -85,6 +91,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [pinInput, setPinInput] = useState('');
   const [unlockedPin, setUnlockedPin] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
 
   // Tab aktif
   const [activeTab, setActiveTab] = useState<AdminTab>('results');
@@ -337,14 +344,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setPinError('Masukkan PIN Admin terlebih dahulu.');
       return;
     }
-    const check = await fetchAdminRecords(cleaned, filterSesi);
-    if (!check.ok) {
-      setPinError(check.error || 'PIN Admin tidak valid.');
-      return;
-    }
-    setUnlockedPin(cleaned);
-    setRecords(check.records || []);
+    setUnlocking(true);
     setPinError(null);
+    try {
+      const check = await fetchAdminRecords(cleaned, filterSesi);
+      if (!check.ok) {
+        setPinError(check.error || 'PIN Admin tidak valid.');
+        return;
+      }
+      setUnlockedPin(cleaned);
+      setRecords(check.records || []);
+      setPinError(null);
+    } catch {
+      setPinError('Kendala koneksi saat memeriksa PIN Admin. Silakan coba lagi.');
+    } finally {
+      setUnlocking(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -836,80 +851,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  // Layar Login PIN Admin
-  if (!unlockedPin) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6">
-        <div className="bento-card-elevated rounded-2xl max-w-md w-full p-6 sm:p-7 space-y-6">
-          <div className="flex flex-col items-center text-center space-y-3">
-            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#0F7B8E]">
-                Halaman Khusus Panitia (/admin)
-              </p>
-              <h1 className="text-xl font-black musda-title-gradient">Panel Admin Musda V</h1>
-              <p className="text-xs text-[#567682]">
-                Masukkan PIN Admin untuk melihat hasil presensi per sesi dan mengatur kegiatan.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={(e) => void handleUnlock(e)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="admin-pin-input" className="block text-xs font-bold text-[#0F2C35]">
-                PIN Admin
-              </label>
-              <input
-                id="admin-pin-input"
-                type="password"
-                inputMode="numeric"
-                autoFocus
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(e.target.value);
-                  setPinError(null);
-                }}
-                placeholder="Masukkan PIN"
-                className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-center text-lg font-extrabold tracking-[0.35em] text-[#0F2C35] focus:outline-none tabular-nums"
-              />
-              {demoMode ? (
-                <p className="text-[11px] text-center text-[#567682]">
-                  PIN default: <strong className="text-[#0F7B8E] tabular-nums">2026</strong>
-                </p>
-              ) : null}
-            </div>
-
-            {pinError ? (
-              <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                <span>{pinError}</span>
-              </div>
-            ) : null}
-
-            <button
-              type="submit"
-              className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer"
-            >
-              <KeyRound className="w-4 h-4 shrink-0" />
-              <span>Masuk Halaman Admin</span>
-            </button>
-          </form>
-
-          <div className="pt-2 border-t border-[#E3EFF3] text-center">
-            <button
-              type="button"
-              onClick={onGoPublic}
-              className="text-xs font-semibold text-[#567682] hover:text-[#0F7B8E] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-              <span>Kembali ke Halaman Daftar Hadir Peserta</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   const resolvedOgPreview = resolvePublicAsset(ogImagePreview || DEFAULT_EVENT_FLYER);
   const resolvedLayarBarcode = layarBarcodePreview ? resolvePublicAsset(layarBarcodePreview) : '';
   const previewLayarLink =
@@ -924,7 +865,112 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     dashboard.rekap_departemen_per_sesi?.[layarSesi] || dashboard.rekap_departemen || [];
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <AnimatePresence mode="wait">
+      {!unlockedPin ? (
+        <motion.div
+          key="admin-pin-screen"
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -10, scale: 0.98 }}
+          transition={{ duration: 0.34, ease: SMOOTH_EASE }}
+          className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6"
+        >
+          <div className="relative overflow-hidden bento-card-elevated rounded-2xl max-w-md w-full p-6 sm:p-7 space-y-6">
+            <ShimmerTopBar active={unlocking} />
+            <div className="flex flex-col items-center text-center space-y-3">
+              <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#0F7B8E]">
+                  Halaman Khusus Panitia (/admin)
+                </p>
+                <h1 className="text-xl font-black musda-title-gradient">Panel Admin Musda V</h1>
+                <p className="text-xs text-[#567682]">
+                  Masukkan PIN Admin untuk melihat hasil presensi per sesi dan mengatur kegiatan.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleUnlock(e)} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="admin-pin-input" className="block text-xs font-bold text-[#0F2C35]">
+                  PIN Admin
+                </label>
+                <input
+                  id="admin-pin-input"
+                  type="password"
+                  inputMode="numeric"
+                  autoFocus
+                  value={pinInput}
+                  onChange={(e) => {
+                    setPinInput(e.target.value);
+                    setPinError(null);
+                  }}
+                  placeholder="Masukkan PIN"
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-center text-lg font-extrabold tracking-[0.35em] text-[#0F2C35] focus:outline-none tabular-nums"
+                />
+                {demoMode ? (
+                  <p className="text-[11px] text-center text-[#567682]">
+                    PIN default: <strong className="text-[#0F7B8E] tabular-nums">2026</strong>
+                  </p>
+                ) : null}
+              </div>
+
+              <AnimatePresence>
+                {pinError ? (
+                  <motion.div
+                    key="pin-error"
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+                    className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-center gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>{pinError}</span>
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+
+              <button
+                type="submit"
+                disabled={unlocking}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-70"
+              >
+                {unlocking ? (
+                  <>
+                    <WaveDotsLoader light size="sm" />
+                    <span>Memeriksa PIN...</span>
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    <span>Masuk Halaman Admin</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="pt-2 border-t border-[#E3EFF3] text-center">
+              <button
+                type="button"
+                onClick={onGoPublic}
+                className="text-xs font-semibold text-[#567682] hover:text-[#0F7B8E] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>Kembali ke Halaman Daftar Hadir Peserta</span>
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      ) : (
+        <motion.div
+          key="admin-dashboard-screen"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={{ duration: 0.36, ease: SMOOTH_EASE }}
+          className="min-h-screen flex flex-col"
+        >
       {/* Header Admin */}
       <header className="w-full max-w-6xl mx-auto px-4 pt-5 pb-4 sm:px-6">
         <div className="bento-card-elevated rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1100,23 +1146,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </nav>
 
         {/* Umpan Balik */}
-        {feedback ? (
-          <div
-            className={`rounded-xl px-4 py-3 text-xs font-semibold flex items-start gap-2.5 border ${
-              feedback.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-red-50 border-red-200 text-red-900'
-            }`}
-          >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-            )}
-            <span>{feedback.text}</span>
-          </div>
-        ) : null}
+        <AnimatePresence>
+          {feedback ? (
+            <motion.div
+              key={`${feedback.type}-${feedback.text}`}
+              initial={{ opacity: 0, y: -8, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.99 }}
+              transition={{ duration: 0.26, ease: SMOOTH_EASE }}
+              className={`rounded-xl px-4 py-3 text-xs font-semibold flex items-start gap-2.5 border ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              )}
+              <span>{feedback.text}</span>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
+        {/* Konten Tab dengan Transisi Halus (Tanpa Cut) */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={`admin-tab-${activeTab}`}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.28, ease: SMOOTH_EASE }}
+          >
         {/* ============================================================
             TAB 1: HASIL PRESENSI PER SESI & PER DEPARTEMEN
            ============================================================ */}
@@ -1221,7 +1283,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             ) : null}
 
             {/* Filter Sesi, Departemen, Pencarian & Export CSV */}
-            <section className="bento-card-elevated rounded-2xl p-5 space-y-4">
+            <section className="relative overflow-hidden bento-card-elevated rounded-2xl p-5 space-y-4">
+              <ShimmerTopBar active={recordsLoading} />
               <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                 <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 flex-1">
                   <select
@@ -1305,23 +1368,35 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              {/* Tabel Hasil Presensi */}
-              {recordsLoading ? (
-                <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-[#567682]">
-                  <Loader2 className="w-6 h-6 text-[#0F7B8E] animate-spin" />
-                  <span>Memuat daftar kehadiran sesi...</span>
-                </div>
-              ) : filteredRecords.length === 0 ? (
-                <div className="py-12 text-center space-y-1.5">
-                  <p className="text-sm font-bold text-[#0F2C35]">
-                    Belum ada catatan kehadiran untuk filter ini
-                  </p>
-                  <p className="text-xs text-[#567682]">
-                    Pilih sesi/departemen lain atau tunggu peserta mengisi daftar hadir.
-                  </p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto -mx-5 px-5">
+              {/* Tabel Hasil Presensi dengan Transisi Skeleton Halus */}
+              <AnimatePresence mode="wait">
+                {recordsLoading ? (
+                  <TableSkeletonLoader key="records-skeleton" rows={5} label="Memuat daftar kehadiran sesi..." />
+                ) : filteredRecords.length === 0 ? (
+                  <motion.div
+                    key="records-empty"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+                    className="py-12 text-center space-y-1.5"
+                  >
+                    <p className="text-sm font-bold text-[#0F2C35]">
+                      Belum ada catatan kehadiran untuk filter ini
+                    </p>
+                    <p className="text-xs text-[#567682]">
+                      Pilih sesi/departemen lain atau tunggu peserta mengisi daftar hadir.
+                    </p>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="records-table"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.28, ease: SMOOTH_EASE }}
+                    className="overflow-x-auto -mx-5 px-5"
+                  >
                   <table className="w-full text-left border-collapse min-w-[740px]">
                     <thead>
                       <tr className="border-b border-[#DCEBF0] text-[11px] font-bold uppercase tracking-wider text-[#567682]">
@@ -1380,8 +1455,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       })}
                     </tbody>
                   </table>
-                </div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </section>
           </div>
         ) : null}
@@ -1394,8 +1470,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {/* Kelola Daftar Sesi Pleno, Aktif / Nonaktif & Durasi Rundown */}
             <form
               onSubmit={(e) => void handleSaveSessionsList(e)}
-              className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
+              className="relative overflow-hidden bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
             >
+              <ShimmerTopBar active={sessionsSaving || togglingSessionIdx !== null} />
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1498,11 +1575,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           }`}
                         >
                           {isToggling ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            <WaveDotsLoader light={sesi.aktif} size="sm" />
                           ) : (
-                            <Power className="w-3.5 h-3.5 shrink-0" />
+                            <>
+                              <Power className="w-3.5 h-3.5 shrink-0" />
+                              <span>{sesi.aktif ? 'Aktif' : 'Nonaktif'}</span>
+                            </>
                           )}
-                          <span>{sesi.aktif ? 'Aktif' : 'Nonaktif'}</span>
                         </button>
                       </div>
 
@@ -1528,19 +1607,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] hover:brightness-105 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
                 {sessionsSaving ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <>
+                    <WaveDotsLoader light size="sm" />
+                    <span>Menyimpan Daftar Sesi...</span>
+                  </>
                 ) : (
-                  <Save className="w-4 h-4 shrink-0" />
+                  <>
+                    <Save className="w-4 h-4 shrink-0" />
+                    <span>Simpan Perubahan Daftar Sesi</span>
+                  </>
                 )}
-                <span>Simpan Perubahan Daftar Sesi</span>
               </button>
             </form>
 
             {/* Pengaturan Titik Lokasi Kegiatan (Latitude, Longitude) & Radius */}
             <form
               onSubmit={(e) => void handleSaveLocation(e)}
-              className="bento-card rounded-2xl p-5 sm:p-6 space-y-5"
+              className="relative overflow-hidden bento-card rounded-2xl p-5 sm:p-6 space-y-5"
             >
+              <ShimmerTopBar active={locationSaving || locatingAdmin} />
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h2 className="text-base font-extrabold text-[#0F2C35] flex items-center gap-2">
@@ -1559,11 +1644,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F4FAFC] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-[#0F7B8E] text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer transition disabled:opacity-60"
                 >
                   {locatingAdmin ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <>
+                      <WaveDotsLoader size="sm" />
+                      <span>Mengambil Lokasi...</span>
+                    </>
                   ) : (
-                    <Crosshair className="w-4 h-4 shrink-0" />
+                    <>
+                      <Crosshair className="w-4 h-4 shrink-0" />
+                      <span>Ambil Lokasi Saya Sekarang</span>
+                    </>
                   )}
-                  <span>Ambil Lokasi Saya Sekarang</span>
                 </button>
               </div>
 
@@ -1635,11 +1725,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="w-full min-h-[46px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
                 {locationSaving ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <>
+                    <WaveDotsLoader light size="sm" />
+                    <span>Menyimpan Lokasi...</span>
+                  </>
                 ) : (
-                  <MapPin className="w-4 h-4 shrink-0" />
+                  <>
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    <span>Simpan Titik Lokasi & Radius</span>
+                  </>
                 )}
-                <span>Simpan Titik Lokasi & Radius</span>
               </button>
             </form>
           </div>
@@ -1651,16 +1746,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         {activeTab === 'departments' ? (
           <form
             onSubmit={(e) => void handleSaveDepartments(e)}
-            className="bento-card-elevated rounded-2xl p-5 sm:p-6 max-w-4xl space-y-5"
+            className="relative overflow-hidden bento-card-elevated rounded-2xl p-5 sm:p-6 max-w-4xl space-y-5"
           >
+            <ShimmerTopBar active={departmentsSaving} />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <h2 className="text-base font-extrabold text-[#0F2C35]">
-                  Kelola Daftar Departemen & Singkatan Layar
+                  Kelola Daftar Departemen (Tersimpan di Sheet Departemen)
                 </h2>
                 <p className="text-xs text-[#567682] leading-relaxed">
-                  Nama Departemen akan tampil di pilihan registrasi awal peserta, sedangkan{' '}
-                  <strong className="text-[#0F2C35]">Singkatan Departemen</strong> ditampilkan ringkas di sisi kanan layar proyektor <strong className="text-[#0F7B8E]">/layar</strong>.
+                  Seluruh departemen yang Anda tambahkan disimpan langsung ke sheet{' '}
+                  <strong className="text-[#0F2C35]">Departemen</strong> di Google Sheets. Hanya
+                  departemen yang ada di sheet tersebut yang tampil di form peserta &amp; layar{' '}
+                  <strong className="text-[#0F7B8E]">/layar</strong>.
                 </p>
               </div>
 
@@ -1674,65 +1772,89 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </button>
             </div>
 
-            <div className="space-y-3">
-              {editableDepartments.map((dept, index) => (
-                <div
-                  key={`dept-row-${index}`}
-                  className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+            {editableDepartments.length === 0 ? (
+              <div className="rounded-xl bg-[#F7FBFC] border border-dashed border-[#B7D4DF] p-6 text-center space-y-3">
+                <p className="text-sm font-bold text-[#0F2C35]">
+                  Belum ada departemen di sheet Departemen
+                </p>
+                <p className="text-xs text-[#567682]">
+                  Klik tombol di bawah untuk menambahkan nama departemen &amp; singkatannya lalu simpan ke Google Sheets.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleAddDepartmentRow}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                 >
-                  <div className="md:col-span-7 space-y-1">
-                    <label className="block text-[11px] font-bold text-[#567682]">
-                      Nama Departemen #{index + 1}
-                    </label>
-                    <input
-                      type="text"
-                      value={dept.nama}
-                      onChange={(e) => handleUpdateDepartment(index, 'nama', e.target.value)}
-                      placeholder="Contoh: Departemen Dakwah & Kaderisasi"
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none"
-                    />
-                  </div>
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Tambah Departemen Pertama</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {editableDepartments.map((dept, index) => (
+                  <div
+                    key={`dept-row-${index}`}
+                    className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+                  >
+                    <div className="md:col-span-7 space-y-1">
+                      <label className="block text-[11px] font-bold text-[#567682]">
+                        Nama Departemen #{index + 1}
+                      </label>
+                      <input
+                        type="text"
+                        value={dept.nama}
+                        onChange={(e) => handleUpdateDepartment(index, 'nama', e.target.value)}
+                        placeholder="Contoh: Departemen Dakwah & Kaderisasi"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none"
+                      />
+                    </div>
 
-                  <div className="md:col-span-4 space-y-1">
-                    <label className="block text-[11px] font-bold text-[#567682]">
-                      Singkatan (Tampil di /layar)
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={14}
-                      value={dept.singkatan}
-                      onChange={(e) => handleUpdateDepartment(index, 'singkatan', e.target.value)}
-                      placeholder="Contoh: DAKWAH"
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0F7B8E] focus:outline-none"
-                    />
-                  </div>
+                    <div className="md:col-span-4 space-y-1">
+                      <label className="block text-[11px] font-bold text-[#567682]">
+                        Singkatan (Tampil di /layar)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        value={dept.singkatan}
+                        onChange={(e) => handleUpdateDepartment(index, 'singkatan', e.target.value)}
+                        placeholder="Contoh: DAKWAH"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0F7B8E] focus:outline-none"
+                      />
+                    </div>
 
-                  <div className="md:col-span-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveDepartmentRow(index)}
-                      disabled={editableDepartments.length <= 1}
-                      title="Hapus Departemen"
-                      className="min-h-[42px] min-w-[42px] rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-600 flex items-center justify-center cursor-pointer transition disabled:opacity-40"
-                    >
-                      <Trash2 className="w-4 h-4 shrink-0" />
-                    </button>
+                    <div className="md:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDepartmentRow(index)}
+                        disabled={editableDepartments.length <= 1}
+                        title="Hapus Departemen"
+                        className="min-h-[42px] min-w-[42px] rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-600 flex items-center justify-center cursor-pointer transition disabled:opacity-40"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             <button
               type="submit"
-              disabled={departmentsSaving}
+              disabled={departmentsSaving || editableDepartments.length === 0}
               className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
             >
               {departmentsSaving ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <>
+                  <WaveDotsLoader light size="sm" />
+                  <span>Menyimpan ke Sheet Departemen...</span>
+                </>
               ) : (
-                <Save className="w-4 h-4 shrink-0" />
+                <>
+                  <Save className="w-4 h-4 shrink-0" />
+                  <span>Simpan Daftar Departemen ke Sheet</span>
+                </>
               )}
-              <span>Simpan Daftar Departemen</span>
             </button>
           </form>
         ) : null}
@@ -1744,8 +1866,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <form
               onSubmit={(e) => void handleSaveLayarConfig(e)}
-              className="lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
+              className="relative overflow-hidden lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
             >
+              <ShimmerTopBar active={layarSaving} />
               <div className="space-y-1">
                 <h2 className="text-base font-extrabold text-[#0F2C35]">
                   Pengaturan Tampilan Layar 16:9 (/layar)
@@ -1845,11 +1968,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="flex-1 min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
                 >
                   {layarSaving ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <>
+                      <WaveDotsLoader light size="sm" />
+                      <span>Menyimpan Layar...</span>
+                    </>
                   ) : (
-                    <Save className="w-4 h-4 shrink-0" />
+                    <>
+                      <Save className="w-4 h-4 shrink-0" />
+                      <span>Simpan Pengaturan Layar</span>
+                    </>
                   )}
-                  <span>Simpan Pengaturan Layar</span>
                 </button>
 
                 <button
@@ -1979,8 +2107,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="max-w-2xl space-y-5">
             <form
               onSubmit={(e) => void handleResetDevice(e)}
-              className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-4"
+              className="relative overflow-hidden bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-4"
             >
+              <ShimmerTopBar active={resetLoading} />
               <div className="space-y-1">
                 <h2 className="text-base font-extrabold text-[#0F2C35]">
                   Reset Kunci HP Peserta
@@ -2010,11 +2139,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="w-full min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
               >
                 {resetLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <>
+                    <WaveDotsLoader light size="sm" />
+                    <span>Memproses Reset...</span>
+                  </>
                 ) : (
-                  <RefreshCw className="w-4 h-4 shrink-0" />
+                  <>
+                    <RefreshCw className="w-4 h-4 shrink-0" />
+                    <span>Reset Kunci Perangkat</span>
+                  </>
                 )}
-                <span>Reset Kunci Perangkat</span>
               </button>
             </form>
 
@@ -2046,8 +2180,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <form
               onSubmit={(e) => void handleSaveBranding(e)}
-              className="lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-6"
+              className="relative overflow-hidden lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-6"
             >
+              <ShimmerTopBar active={brandingLoading} />
               <div className="space-y-2">
                 <label
                   htmlFor="admin-nama-kegiatan"
@@ -2178,11 +2313,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
               >
                 {brandingLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <>
+                    <WaveDotsLoader light size="sm" />
+                    <span>Menyimpan Logo & Preview...</span>
+                  </>
                 ) : (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <>
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Simpan Logo & Gambar Preview WA</span>
+                  </>
                 )}
-                <span>Simpan Logo & Gambar Preview WA</span>
               </button>
             </form>
 
@@ -2246,7 +2386,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
         ) : null}
+          </motion.div>
+        </AnimatePresence>
       </main>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

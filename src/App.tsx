@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { DashboardData } from './types/presensi';
 import { fetchDashboardData } from './services/presensiApi';
 import { updateDocumentFavicon } from './utils/device';
@@ -9,6 +9,7 @@ import { ParticipantView } from './components/ParticipantView';
 import { ProjectorDashboard } from './components/ProjectorDashboard';
 import { AdminPage } from './components/AdminPage';
 import { ScrambleSplashLoader } from './components/ScrambleSplashLoader';
+import { SMOOTH_EASE } from './components/SmoothLoader';
 
 type AppRoute = 'participant' | 'admin' | 'projector';
 
@@ -169,44 +170,61 @@ function PresensiAppShell() {
         ) : null}
       </AnimatePresence>
 
-      {loadError && !dashboard ? (
-        <div className="min-h-screen flex items-center justify-center p-6">
-          <div className="bento-card-elevated rounded-2xl max-w-md w-full p-6 text-center space-y-4">
-            <h1 className="text-base font-extrabold text-[#0F2C35]">Halaman Belum Dapat Dimuat</h1>
-            <p className="text-xs text-[#567682] leading-relaxed">{loadError}</p>
-            <button
-              type="button"
-              onClick={() => void loadDashboard(true)}
-              className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4 shrink-0" />
-              <span>Coba Muat Ulang</span>
-            </button>
-          </div>
-        </div>
-      ) : dashboard ? (
-        route === 'admin' ? (
-          <AdminPage
-            dashboard={dashboard}
-            onDashboardUpdate={setDashboard}
-            onGoPublic={() => navigateTo('participant')}
-            onOpenProjector={() => navigateTo('projector')}
-            onLocalCacheCleared={() => setCacheVersion((v) => v + 1)}
-          />
-        ) : route === 'projector' ? (
-          <ProjectorDashboard
-            dashboard={dashboard}
-            onDashboardUpdate={setDashboard}
-            onExitProjector={() => navigateTo(lastNonProjectorRouteRef.current)}
-          />
-        ) : (
-          <ParticipantView
-            dashboard={dashboard}
-            onDashboardUpdate={setDashboard}
-            cacheVersion={cacheVersion}
-          />
-        )
-      ) : null}
+      <AnimatePresence mode="wait">
+        {loadError && !dashboard ? (
+          <motion.div
+            key="error-screen"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.36, ease: SMOOTH_EASE }}
+            className="min-h-screen flex items-center justify-center p-6"
+          >
+            <div className="bento-card-elevated rounded-2xl max-w-md w-full p-6 text-center space-y-4">
+              <h1 className="text-base font-extrabold text-[#0F2C35]">Halaman Belum Dapat Dimuat</h1>
+              <p className="text-xs text-[#567682] leading-relaxed">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void loadDashboard(true)}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4 shrink-0" />
+                <span>Coba Muat Ulang</span>
+              </button>
+            </div>
+          </motion.div>
+        ) : dashboard ? (
+          <motion.div
+            key={`route-${route}`}
+            initial={{ opacity: 0, y: route === 'projector' ? 0 : 10, scale: route === 'projector' ? 0.99 : 1 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: route === 'projector' ? 0 : -8 }}
+            transition={{ duration: 0.38, ease: SMOOTH_EASE }}
+          >
+            {route === 'admin' ? (
+              <AdminPage
+                dashboard={dashboard}
+                onDashboardUpdate={setDashboard}
+                onGoPublic={() => navigateTo('participant')}
+                onOpenProjector={() => navigateTo('projector')}
+                onLocalCacheCleared={() => setCacheVersion((v) => v + 1)}
+              />
+            ) : route === 'projector' ? (
+              <ProjectorDashboard
+                dashboard={dashboard}
+                onDashboardUpdate={setDashboard}
+                onExitProjector={() => navigateTo(lastNonProjectorRouteRef.current)}
+              />
+            ) : (
+              <ParticipantView
+                dashboard={dashboard}
+                onDashboardUpdate={setDashboard}
+                cacheVersion={cacheVersion}
+              />
+            )}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </>
   );
 }

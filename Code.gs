@@ -23,6 +23,7 @@ var CONFIG_APP = {
   DRIVE_FOLDER_ID: "1FlawL2oq3i78WI99nOIhSfT6JHhopuPH",
   DEFAULT_ADMIN_PIN: "2026",
   SHEET_CONFIG: "Config",
+  SHEET_DEPARTEMEN: "Departemen",
   SHEET_PESERTA: "Peserta",
   SHEET_PRESENSI: "Presensi"
 };
@@ -110,7 +111,7 @@ function setupDatabase() {
       ["admin_pin", CONFIG_APP.DEFAULT_ADMIN_PIN],
       ["daftar_sesi", daftarSesiStr],
       ["daftar_sesi_json", JSON.stringify(DEFAULT_RUNDOWN_SESI)],
-      ["daftar_departemen_json", JSON.stringify(DEFAULT_DEPARTEMEN)],
+      ["daftar_departemen_json", "[]"],
       ["layar_sesi", DEFAULT_RUNDOWN_SESI[0].nama],
       ["layar_link_text", "musda-dpd-mks.wadahdigital.my.id"],
       ["layar_barcode_url", ""]
@@ -119,13 +120,39 @@ function setupDatabase() {
     configSheet.setFrozenRows(1);
   } else {
     ensureConfigKey_("daftar_sesi_json", JSON.stringify(DEFAULT_RUNDOWN_SESI));
-    ensureConfigKey_("daftar_departemen_json", JSON.stringify(DEFAULT_DEPARTEMEN));
+    ensureConfigKey_("daftar_departemen_json", "[]");
     ensureConfigKey_("layar_sesi", DEFAULT_RUNDOWN_SESI[0].nama);
     ensureConfigKey_("layar_link_text", "musda-dpd-mks.wadahdigital.my.id");
     ensureConfigKey_("layar_barcode_url", "");
   }
 
-  // 2. Sheet Peserta
+  // 2. Sheet Departemen (Sumber Tunggal Daftar Departemen)
+  var deptSheet = ss.getSheetByName(CONFIG_APP.SHEET_DEPARTEMEN);
+  if (!deptSheet) {
+    deptSheet = ss.insertSheet(CONFIG_APP.SHEET_DEPARTEMEN);
+  }
+  if (deptSheet.getLastRow() === 0) {
+    deptSheet.getRange(1, 1, 1, 2).setValues([["Nama_Departemen", "Singkatan"]]);
+    deptSheet.setFrozenRows(1);
+
+    // Migrasi otomatis jika sebelumnya admin sudah menyimpan daftar_departemen_json di sheet Config
+    var cfgData = readSheetAsObjects_(configSheet);
+    for (var ci = 0; ci < cfgData.rows.length; ci++) {
+      if (String(cfgData.rows[ci]["Key"] || "").trim() === "daftar_departemen_json") {
+        try {
+          var prevDept = JSON.parse(String(cfgData.rows[ci]["Value"] || "[]"));
+          if (Array.isArray(prevDept) && prevDept.length > 0) {
+            writeDepartmentsToSheet_(prevDept);
+          }
+        } catch (migErr) {
+          // Biarkan kosong jika JSON tidak valid
+        }
+        break;
+      }
+    }
+  }
+
+  // 3. Sheet Peserta
   var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
   if (!pesertaSheet) {
     pesertaSheet = ss.insertSheet(CONFIG_APP.SHEET_PESERTA);
@@ -754,11 +781,12 @@ function handleAdminSaveDepartments_(body) {
     return { ok: false, error: "Nama departemen tidak boleh kosong semua." };
   }
 
+  writeDepartmentsToSheet_(cleaned);
   setConfigValue_("daftar_departemen_json", JSON.stringify(cleaned));
 
   return {
     ok: true,
-    message: "Daftar departemen berhasil disimpan (" + cleaned.length + " departemen).",
+    message: "Daftar departemen berhasil disimpan ke sheet Departemen (" + cleaned.length + " departemen).",
     dashboard: buildDashboardPayload_()
   };
 }
@@ -892,13 +920,12 @@ function buildDashboardPayload_() {
     orderedDeptNames.push(def.nama);
   }
 
+  // Hitung total terdaftar hanya untuk departemen yang ada di sheet Departemen
   var deptTotals = {};
   for (var i = 0; i < pesertaRows.length; i++) {
-    var dept = String(pesertaRows[i]["Departemen"] || "Lainnya").trim();
-    deptTotals[dept] = (deptTotals[dept] || 0) + 1;
-    if (orderedDeptNames.indexOf(dept) === -1) {
-      orderedDeptNames.push(dept);
-      deptAbbrevMap[dept] = makeDefaultAbbrev_(dept);
+    var dept = String(pesertaRows[i]["Departemen"] || "").trim();
+    if (dept && orderedDeptNames.indexOf(dept) !== -1) {
+      deptTotals[dept] = (deptTotals[dept] || 0) + 1;
     }
   }
 
@@ -913,21 +940,20 @@ function buildDashboardPayload_() {
     var sesi = String(rec["Sesi"] || "").trim();
     var waKey = normalizeWa_(rec["Nomor_WA"]);
     var status = String(rec["Status_Kehadiran"] || "").trim().toUpperCase();
-    var recDept = String(rec["Departemen"] || "Lainnya").trim();
-
-    if (orderedDeptNames.indexOf(recDept) === -1) {
-      orderedDeptNames.push(recDept);
-      deptAbbrevMap[recDept] = makeDefaultAbbrev_(recDept);
-    }
+    var recDept = String(rec["Departemen"] || "").trim();
 
     if (!sesiValidMap[sesi]) sesiValidMap[sesi] = {};
     if (!sesiLuarMap[sesi]) sesiLuarMap[sesi] = {};
     if (!sesiDeptValidMap[sesi]) sesiDeptValidMap[sesi] = {};
-    if (!sesiDeptValidMap[sesi][recDept]) sesiDeptValidMap[sesi][recDept] = {};
+    if (recDept && orderedDeptNames.indexOf(recDept) !== -1 && !sesiDeptValidMap[sesi][recDept]) {
+      sesiDeptValidMap[sesi][recDept] = {};
+    }
 
     if (status === "VALID") {
       sesiValidMap[sesi][waKey] = true;
-      sesiDeptValidMap[sesi][recDept][waKey] = true;
+      if (recDept && orderedDeptNames.indexOf(recDept) !== -1) {
+        sesiDeptValidMap[sesi][recDept][waKey] = true;
+      }
       uniqueValidAll[waKey] = true;
     } else {
       sesiLuarMap[sesi][waKey] = true;
@@ -1188,26 +1214,9 @@ function readConfigMap_() {
     }
   }
 
-  var deptList = [];
-  if (raw["daftar_departemen_json"]) {
-    try {
-      var parsedDept = JSON.parse(String(raw["daftar_departemen_json"]));
-      if (Array.isArray(parsedDept) && parsedDept.length > 0) {
-        deptList = parsedDept.map(function (item) {
-          var n = String(item.nama || "").trim();
-          return {
-            nama: n,
-            singkatan: (String(item.singkatan || "").trim() || makeDefaultAbbrev_(n)).toUpperCase()
-          };
-        }).filter(function (item) { return item.nama.length > 0; });
-      }
-    } catch (e2) {
-      deptList = [];
-    }
-  }
-  if (deptList.length === 0) {
-    deptList = DEFAULT_DEPARTEMEN;
-  }
+  // Baca daftar departemen SECARA KETAT hanya dari sheet "Departemen"
+  // (tidak pernah menambahkan/menampilkan departemen bawaan di luar isi sheet)
+  var deptList = readDepartmentsFromSheet_(raw["daftar_departemen_json"]);
 
   var daftarSesi = detailList.map(function (s) { return s.nama; });
   var firstActive = detailList.filter(function (s) { return s.aktif; })[0];
@@ -1244,6 +1253,117 @@ function setConfigValue_(key, value) {
     }
   }
   appendRowByHeaders_(sheet, { Key: key, Value: value });
+}
+
+/**
+ * Baca daftar departemen secara ketat dari sheet "Departemen" (pemetaan kolom dinamis).
+ * Tidak pernah menyisipkan departemen default di luar isi sheet tersebut.
+ */
+function readDepartmentsFromSheet_(fallbackConfigJson) {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(CONFIG_APP.SHEET_DEPARTEMEN);
+
+  if (sheet) {
+    var data = readSheetAsObjects_(sheet);
+    var list = [];
+    var seen = {};
+    for (var i = 0; i < data.rows.length; i++) {
+      var row = data.rows[i];
+      var nama = String(
+        row["Nama_Departemen"] !== undefined
+          ? row["Nama_Departemen"]
+          : (row["Nama"] !== undefined ? row["Nama"] : (row["Departemen"] || ""))
+      ).trim();
+      if (!nama) continue;
+      var keyLower = nama.toLowerCase();
+      if (seen[keyLower]) continue;
+      seen[keyLower] = true;
+      var singkatanRaw = String(
+        row["Singkatan"] !== undefined ? row["Singkatan"] : ""
+      ).trim();
+      list.push({
+        nama: nama,
+        singkatan: (singkatanRaw || makeDefaultAbbrev_(nama)).toUpperCase()
+      });
+    }
+    return list;
+  }
+
+  // Fallback transisi hanya jika sheet "Departemen" belum sempat dibuat lewat setupDatabase()
+  if (fallbackConfigJson) {
+    try {
+      var parsed = JSON.parse(String(fallbackConfigJson));
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map(function (item) {
+            var n = String(item.nama || "").trim();
+            return {
+              nama: n,
+              singkatan: (String(item.singkatan || "").trim() || makeDefaultAbbrev_(n)).toUpperCase()
+            };
+          })
+          .filter(function (item) { return item.nama.length > 0; });
+      }
+    } catch (e) {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * Tulis ulang daftar departemen ke sheet "Departemen" menggunakan pemetaan nama header dinamis.
+ */
+function writeDepartmentsToSheet_(deptList) {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(CONFIG_APP.SHEET_DEPARTEMEN);
+  if (!sheet) {
+    sheet = ss.insertSheet(CONFIG_APP.SHEET_DEPARTEMEN);
+  }
+
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, 2).setValues([["Nama_Departemen", "Singkatan"]]);
+    sheet.setFrozenRows(1);
+  }
+
+  var lastCol = Math.max(2, sheet.getLastColumn());
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h).trim();
+  });
+
+  // Pastikan header Nama_Departemen dan Singkatan tersedia
+  if (headers.indexOf("Nama_Departemen") === -1 && headers.indexOf("Nama") === -1) {
+    sheet.getRange(1, 1, 1, 2).setValues([["Nama_Departemen", "Singkatan"]]);
+    headers = ["Nama_Departemen", "Singkatan"];
+    lastCol = 2;
+  }
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, lastCol).clearContent();
+  }
+
+  if (!Array.isArray(deptList) || deptList.length === 0) {
+    return;
+  }
+
+  var rowsToWrite = [];
+  for (var i = 0; i < deptList.length; i++) {
+    var item = deptList[i];
+    var nama = String(item.nama || "").trim();
+    if (!nama) continue;
+    var singkatan = (String(item.singkatan || "").trim() || makeDefaultAbbrev_(nama)).toUpperCase();
+    var rowArr = headers.map(function (h) {
+      if (h === "Nama_Departemen" || h === "Nama" || h === "Departemen") return nama;
+      if (h === "Singkatan") return singkatan;
+      return "";
+    });
+    rowsToWrite.push(rowArr);
+  }
+
+  if (rowsToWrite.length > 0) {
+    sheet.getRange(2, 1, rowsToWrite.length, headers.length).setValues(rowsToWrite);
+  }
 }
 
 function findExistingReceipt_(waNorm, sesiName) {

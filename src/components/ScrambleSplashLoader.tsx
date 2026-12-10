@@ -102,9 +102,9 @@ export const ScrambleSplashLoader: React.FC<ScrambleSplashLoaderProps> = ({
   return (
     <motion.div
       key="wahdah-scramble-splash"
-      initial={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 1.02 }}
-      transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+      initial={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+      exit={{ opacity: 0, scale: 1.03, filter: 'blur(6px)' }}
+      transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-[100] bg-white flex flex-col items-center justify-center px-6 text-center select-none overflow-hidden"
     >
       {/* Garis aksen identitas di bagian paling atas */}
