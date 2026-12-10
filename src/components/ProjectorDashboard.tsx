@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Clock, Maximize2, UserCheck, Users, X } from 'lucide-react';
+import { Maximize2, UserCheck, Users, X } from 'lucide-react';
 import { DashboardData, RecentAttendee } from '../types/presensi';
 import { EVENT_META, fetchDashboardData } from '../services/presensiApi';
 import { resolvePublicAsset } from '../utils/device';
-import { computeCountdown } from '../utils/geo';
 import { BrandLogo } from './BrandLogo';
 
 interface ProjectorDashboardProps {
@@ -119,7 +118,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
   onExitProjector,
 }) => {
   const { config } = dashboard;
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
   );
@@ -168,10 +166,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     }
     return dashboard.rekap_departemen || [];
   }, [dashboard.rekap_departemen_per_sesi, dashboard.rekap_departemen, displayedSesiName]);
-
-  const isDisplayedSessionActive = Boolean(
-    displayedRecap.aktif || displayedSesiName === config.sesi_aktif
-  );
 
   // Proses antrean spotlight satu per satu: masing-masing tampil tepat 2 detik lalu keluar halus
   const processSpotlightQueue = useCallback(() => {
@@ -238,17 +232,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
       processSpotlightQueue();
     }
   }, [dashboard.recent_attendees, displayedSesiName, processSpotlightQueue]);
-
-  // Hitung sisa waktu sesi aktif setiap detik
-  useEffect(() => {
-    const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(tick);
-  }, []);
-
-  const countdown = useMemo(
-    () => computeCountdown(config.sesi_berakhir_iso, nowMs),
-    [config.sesi_berakhir_iso, nowMs]
-  );
 
   // Realtime polling setiap 1 detik (berantai non-overlapping agar stabil & responsif)
   useEffect(() => {
@@ -421,26 +404,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
                 {displayedRecap.nama}
               </p>
             </div>
-
-            {isDisplayedSessionActive && !countdown.isExpired ? (
-              <div className="rounded-2xl bg-[#F4FAFC] border-2 border-[#D4E7EE] px-[1.2vw] py-[0.85vh] text-right shrink-0">
-                <p className="text-[clamp(0.72rem,1.45vh,1rem)] font-bold uppercase tracking-wider text-[#567682] flex items-center justify-end gap-1.5">
-                  <Clock className="w-4 h-4 text-[#F97316] shrink-0" />
-                  <span>Sisa Waktu</span>
-                </p>
-                <p
-                  className={`tabular-nums text-[clamp(1.45rem,3.35vh,2.5rem)] font-black leading-none mt-1 ${
-                    countdown.isCritical
-                      ? 'text-red-600'
-                      : countdown.isWarning
-                        ? 'text-amber-600'
-                        : 'text-[#0F7B8E]'
-                  }`}
-                >
-                  {countdown.formatted}
-                </p>
-              </div>
-            ) : null}
           </div>
         </header>
 
