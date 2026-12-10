@@ -41,9 +41,11 @@ import {
   reverseGeocodeIndonesia,
 } from '../utils/geo';
 import {
+  clearLocalParticipantCache,
   getAllSavedReceipts,
   getOrCreateDeviceId,
   getSavedParticipant,
+  replaceAllSavedReceipts,
   resolvePublicAsset,
   saveParticipantLocal,
   saveReceiptLocal,
@@ -122,11 +124,29 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
   const configRef = useRef(config);
   configRef.current = config;
 
-  // Sinkronkan identitas tersimpan di HP (hanya saat awal dibuka atau reset lokal, TIDAK pernah me-reset input yang sedang diisi)
+  // Sinkronkan identitas tersimpan di HP dengan Google Sheets:
+  // Jika data peserta dihapus di Sheet ATAU kunci HP sudah di-reset oleh Admin di /admin,
+  // otomatis bersihkan cache lokal HP dan kembalikan ke Langkah 1 (input WA baru).
   useEffect(() => {
+    let active = true;
     const saved = getSavedParticipant();
     const localReceipts = getAllSavedReceipts();
     const currentCfg = configRef.current;
+
+    const resetToFreshWaInput = () => {
+      clearLocalParticipantCache();
+      setLockedParticipant(null);
+      setVerifiedParticipant(null);
+      setWaInput('');
+      setCheckedWa('');
+      setNamaInput('');
+      setDepartemenInput('');
+      setPersonalHistory([]);
+      setStep('enter_wa');
+      setIsDuplicateReceipt(false);
+      setWaError(null);
+      setSubmitError(null);
+    };
 
     if (saved) {
       const normalizedSavedWa = normalizeWhatsApp(saved.nomor_wa);
@@ -156,19 +176,46 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
 
       void checkParticipant(cleanSaved.nomor_wa, deviceId, currentCfg.sesi_aktif)
         .then((res) => {
-          if (res.ok && res.peserta) {
-            setLockedParticipant(res.peserta);
-            setVerifiedParticipant(res.peserta);
+          if (!active) return;
+
+          // Kasus 1: Data peserta sudah dihapus di Sheet Peserta atau dipindah ke HP lain
+          if (!res.ok && (res.code === 'NOT_FOUND' || res.code === 'DEVICE_MISMATCH')) {
+            resetToFreshWaInput();
+            return;
           }
+
+          // Kasus 2: Admin telah menekan Reset Kunci HP di menu /admin (device_locked === false)
+          if (res.ok && res.peserta && res.peserta.device_locked === false) {
+            resetToFreshWaInput();
+            return;
+          }
+
+          // Kasus 3: Peserta masih aktif & terkunci di HP ini -> sinkronkan profil & riwayat terbaru dari Sheet
+          if (res.ok && res.peserta) {
+            const cleanServerPeserta: Participant = {
+              ...res.peserta,
+              nomor_wa: normalizeWhatsApp(res.peserta.nomor_wa) || cleanSaved.nomor_wa,
+              nama_lengkap: res.peserta.nama_lengkap.toUpperCase(),
+            };
+            setLockedParticipant(cleanServerPeserta);
+            setVerifiedParticipant(cleanServerPeserta);
+            setWaInput(cleanServerPeserta.nomor_wa);
+            setCheckedWa(cleanServerPeserta.nomor_wa);
+            setNamaInput(cleanServerPeserta.nama_lengkap);
+            setDepartemenInput(cleanServerPeserta.departemen);
+            saveParticipantLocal(cleanServerPeserta);
+          }
+
           if (res.ok && res.riwayat_peserta) {
             setPersonalHistory(res.riwayat_peserta);
-            res.riwayat_peserta.forEach((item) => {
-              if (item.receipt) saveReceiptLocal(item.receipt);
-            });
+            const serverReceipts = res.riwayat_peserta
+              .map((item) => item.receipt)
+              .filter((r): r is AttendanceReceipt => Boolean(r));
+            replaceAllSavedReceipts(serverReceipts);
           }
         })
         .catch(() => {
-          // Gunakan catatan lokal jika koneksi sedang lambat
+          // Gunakan catatan lokal jika koneksi sedang lambat/offline
         });
     } else {
       setLockedParticipant(null);
@@ -184,6 +231,10 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     setIsDuplicateReceipt(false);
     setWaError(null);
     setSubmitError(null);
+
+    return () => {
+      active = false;
+    };
   }, [deviceId, cacheVersion]);
 
   // Bukti kehadiran untuk sesi aktif yang sedang dipilih
@@ -931,24 +982,67 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                       </button>
                     </div>
                   ) : isOutsideRadius ? (
-                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 flex items-start justify-between gap-2.5 leading-relaxed">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                        <span>
-                          Anda berada di luar area kegiatan (jarak Anda:{' '}
-                          <strong className="tabular-nums">
-                            {formatDistanceId(gps.distanceMeters)}
-                          </strong>
-                          ). Harap mendekat ke lokasi acara.
-                        </span>
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3.5 text-xs text-amber-950 space-y-2.5 leading-relaxed">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            Anda berada di luar area kegiatan (jarak Anda:{' '}
+                            <strong className="tabular-nums">
+                              {formatDistanceId(gps.distanceMeters)}
+                            </strong>
+                            ). Harap mendekat ke lokasi acara.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={requestLocation}
+                          className="text-[11px] font-bold text-amber-800 underline shrink-0 cursor-pointer"
+                        >
+                          Perbarui
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={requestLocation}
-                        className="text-[11px] font-bold text-amber-800 underline shrink-0 cursor-pointer"
-                      >
-                        Perbarui
-                      </button>
+
+                      {/* Detail Lokasi Akurat Peserta saat berada di luar area */}
+                      <div className="rounded-lg bg-white/85 border border-amber-200/90 px-3 py-2.5 space-y-1.5">
+                        <p className="text-[11px] font-extrabold text-amber-900 flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+                          <span>Lokasi Anda Terdeteksi Saat Ini</span>
+                        </p>
+                        {gps.regionLoading ? (
+                          <div className="flex items-center gap-2 text-[11px] text-amber-800 py-0.5">
+                            <WaveDotsLoader size="sm" />
+                            <span>Membaca desa, kecamatan, kabupaten &amp; provinsi...</span>
+                          </div>
+                        ) : gps.region ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                            <div className="flex items-baseline justify-between sm:justify-start sm:gap-1.5">
+                              <span className="text-amber-800/80 font-medium">Desa / Kel.:</span>
+                              <span className="font-bold text-[#0F2C35] text-right sm:text-left">
+                                {gps.region.desaKelurahan}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between sm:justify-start sm:gap-1.5">
+                              <span className="text-amber-800/80 font-medium">Kecamatan:</span>
+                              <span className="font-bold text-[#0F2C35] text-right sm:text-left">
+                                {gps.region.kecamatan}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between sm:justify-start sm:gap-1.5">
+                              <span className="text-amber-800/80 font-medium">Kab. / Kota:</span>
+                              <span className="font-bold text-[#0F2C35] text-right sm:text-left">
+                                {gps.region.kabupatenKota}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between sm:justify-start sm:gap-1.5">
+                              <span className="text-amber-800/80 font-medium">Provinsi:</span>
+                              <span className="font-bold text-[#0F2C35] text-right sm:text-left">
+                                {gps.region.provinsi}
+                              </span>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
 

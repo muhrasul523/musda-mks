@@ -99,6 +99,20 @@ export function saveReceiptLocal(receipt: AttendanceReceipt): void {
   }
 }
 
+export function replaceAllSavedReceipts(receipts: AttendanceReceipt[]): void {
+  try {
+    const nextMap: Record<string, AttendanceReceipt> = {};
+    receipts.forEach((rec) => {
+      if (rec && rec.sesi) {
+        nextMap[rec.sesi] = rec;
+      }
+    });
+    localStorage.setItem(RECEIPTS_MAP_KEY, JSON.stringify(nextMap));
+  } catch {
+    // Abaikan jika penyimpanan penuh
+  }
+}
+
 export function clearLocalParticipantCache(): void {
   try {
     localStorage.removeItem(PARTICIPANT_KEY);

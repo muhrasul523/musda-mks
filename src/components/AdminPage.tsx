@@ -12,6 +12,7 @@ import {
   Copy,
   Crosshair,
   Download,
+  ExternalLink,
   FileCode2,
   Image as ImageIcon,
   KeyRound,
@@ -264,6 +265,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       }
     };
   }, [unlockedPin, activeTab, filterSesi, onDashboardUpdate, loadRecords]);
+
+  // Link Google Maps untuk memverifikasi titik koordinat yang dimasukkan admin
+  const googleMapsCheckUrl = useMemo(() => {
+    const lat = Number(targetLatInput.trim().replace(',', '.'));
+    const lng = Number(targetLngInput.trim().replace(',', '.'));
+    if (
+      !targetLatInput.trim() ||
+      !targetLngInput.trim() ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      return '';
+    }
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
+  }, [targetLatInput, targetLngInput]);
 
   // URL publik utama & URL khusus /layar
   const { publicPageUrl, layarPageUrl } = useMemo(() => {
@@ -1777,23 +1797,46 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={locationSaving}
-                className="w-full min-h-[46px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
-              >
-                {locationSaving ? (
-                  <>
-                    <WaveDotsLoader light size="sm" />
-                    <span>Menyimpan Lokasi...</span>
-                  </>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                {googleMapsCheckUrl ? (
+                  <a
+                    href={googleMapsCheckUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="sm:w-auto min-h-[46px] px-4 rounded-xl bg-[#F4FAFC] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-[#0F7B8E] font-extrabold text-sm flex items-center justify-center gap-2 whitespace-nowrap transition"
+                  >
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                    <span>Cek Lokasi di Google Maps</span>
+                  </a>
                 ) : (
-                  <>
-                    <MapPin className="w-4 h-4 shrink-0" />
-                    <span>Simpan Titik Lokasi & Radius</span>
-                  </>
+                  <button
+                    type="button"
+                    disabled
+                    className="sm:w-auto min-h-[46px] px-4 rounded-xl bg-[#F4FAFC] border border-[#DCEBF0] text-[#8BA6B0] font-bold text-sm flex items-center justify-center gap-2 whitespace-nowrap opacity-60 cursor-not-allowed"
+                  >
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                    <span>Cek Lokasi di Google Maps</span>
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="submit"
+                  disabled={locationSaving}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
+                >
+                  {locationSaving ? (
+                    <>
+                      <WaveDotsLoader light size="sm" />
+                      <span>Menyimpan Lokasi...</span>
+                    </>
+                  ) : (
+                    <>
+                      <MapPin className="w-4 h-4 shrink-0" />
+                      <span>Simpan Titik Lokasi & Radius</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </form>
           </div>
         ) : null}

@@ -40,73 +40,148 @@ export function formatDistanceId(meters: number): string {
   return `${kmFormatted} km (${rounded.toLocaleString('id-ID')} m)`;
 }
 
+function pickDistinct(candidates: Array<string | undefined | null>, exclude: string[]): string {
+  const excludedNorm = exclude
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v.length > 0 && v !== '-');
+  for (const raw of candidates) {
+    const val = (raw || '').trim();
+    if (!val || val === '-') continue;
+    const norm = val.toLowerCase();
+    if (!excludedNorm.includes(norm)) {
+      return val;
+    }
+  }
+  return '';
+}
+
 /**
- * Reverse geocoding menggunakan API gratis BigDataCloud bahasa Indonesia.
+ * Reverse geocoding presisi tinggi wilayah Indonesia:
+ * 1. Primary: OpenStreetMap Nominatim (zoom=18, addressdetails=1, bahasa Indonesia)
+ *    - Kota (mis. Makassar): suburb -> Desa/Kelurahan, city_district -> Kecamatan, city -> Kab/Kota, state -> Provinsi
+ *    - Kabupaten (mis. Gowa): village -> Desa/Kelurahan, district -> Kecamatan, county/regency -> Kab/Kota, state -> Provinsi
+ * 2. Fallback / Cross-fill: BigDataCloud bahasa Indonesia jika ada level wilayah yang belum lengkap.
  */
 export async function reverseGeocodeIndonesia(
   latitude: number,
   longitude: number
 ): Promise<RegionInfo> {
-  const fallback: RegionInfo = {
-    desaKelurahan: 'Terdeteksi via GPS',
-    kecamatan: '-',
-    kabupatenKota: '-',
-    provinsi: 'Indonesia',
-  };
+  let desaKelurahan = '';
+  let kecamatan = '';
+  let kabupatenKota = '';
+  let provinsi = '';
 
+  // 1. Sumber Utama: OpenStreetMap Nominatim (akurat hingga tingkat Kelurahan/Desa & Kecamatan di Indonesia)
   try {
-    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
       latitude
-    )}&longitude=${encodeURIComponent(longitude)}&localityLanguage=id`;
-    const response = await fetch(url);
-    if (!response.ok) {
-      return fallback;
+    )}&lon=${encodeURIComponent(longitude)}&zoom=18&addressdetails=1&accept-language=id`;
+    const nomRes = await fetch(nomUrl, {
+      headers: { Accept: 'application/json' },
+    });
+
+    if (nomRes.ok) {
+      const nomData = await nomRes.json();
+      const addr = (nomData && nomData.address) || {};
+
+      provinsi = pickDistinct([addr.state, addr.region], []);
+
+      const rawCounty = typeof addr.county === 'string' ? addr.county.trim() : '';
+      const countyIsKecamatan = /^kecamatan\b/i.test(rawCounty);
+
+      kabupatenKota = pickDistinct(
+        [
+          addr.city,
+          addr.regency,
+          countyIsKecamatan ? undefined : addr.county,
+          addr.state_district,
+        ],
+        [provinsi]
+      );
+
+      kecamatan = pickDistinct(
+        [
+          addr.city_district,
+          addr.district,
+          addr.subdistrict,
+          addr.municipality,
+          countyIsKecamatan ? rawCounty : undefined,
+        ],
+        [provinsi, kabupatenKota]
+      );
+
+      desaKelurahan = pickDistinct(
+        [
+          addr.village,
+          addr.suburb,
+          addr.quarter,
+          addr.neighbourhood,
+          addr.hamlet,
+          addr.residential,
+          addr.town,
+        ],
+        [provinsi, kabupatenKota, kecamatan]
+      );
     }
-
-    const data = await response.json();
-    const adminList: Array<{ name?: string; adminLevel?: number; order?: number }> =
-      Array.isArray(data?.localityInfo?.administrative)
-        ? data.localityInfo.administrative
-        : [];
-
-    const findByLevels = (levels: number[]): string => {
-      for (const lvl of levels) {
-        const match = adminList.find((item) => item.adminLevel === lvl && item.name);
-        if (match?.name) return match.name;
-      }
-      return '';
-    };
-
-    const provinsi =
-      data?.principalSubdivision ||
-      findByLevels([4]) ||
-      'Indonesia';
-
-    const kabupatenKota =
-      findByLevels([5, 6]) ||
-      data?.city ||
-      '-';
-
-    const kecamatan =
-      findByLevels([7, 6]) ||
-      (data?.locality && data.locality !== data?.city ? data.locality : '') ||
-      '-';
-
-    const desaKelurahan =
-      findByLevels([8, 9, 10]) ||
-      data?.locality ||
-      data?.city ||
-      'Area Kegiatan';
-
-    return {
-      desaKelurahan: desaKelurahan || '-',
-      kecamatan: kecamatan === kabupatenKota ? findByLevels([7, 8]) || kecamatan : kecamatan,
-      kabupatenKota: kabupatenKota || '-',
-      provinsi: provinsi || '-',
-    };
   } catch {
-    return fallback;
+    // Lanjut ke sumber cadangan BigDataCloud
   }
+
+  // 2. Sumber Cadangan / Pelengkap: BigDataCloud (hanya mengisi bagian yang masih kosong)
+  if (!desaKelurahan || !kecamatan || !kabupatenKota || !provinsi) {
+    try {
+      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        latitude
+      )}&longitude=${encodeURIComponent(longitude)}&localityLanguage=id`;
+      const response = await fetch(bdcUrl);
+      if (response.ok) {
+        const data = await response.json();
+        const adminList: Array<{ name?: string; adminLevel?: number; order?: number }> =
+          Array.isArray(data?.localityInfo?.administrative)
+            ? data.localityInfo.administrative
+            : [];
+
+        const findByLevels = (levels: number[]): string => {
+          for (const lvl of levels) {
+            const match = adminList.find((item) => item.adminLevel === lvl && item.name);
+            if (match?.name) return match.name;
+          }
+          return '';
+        };
+
+        if (!provinsi) {
+          provinsi = pickDistinct([data?.principalSubdivision, findByLevels([4])], []);
+        }
+
+        if (!kabupatenKota) {
+          kabupatenKota = pickDistinct([findByLevels([5, 6]), data?.city], [provinsi]);
+        }
+
+        if (!kecamatan) {
+          kecamatan = pickDistinct(
+            [findByLevels([7, 6]), data?.locality],
+            [provinsi, kabupatenKota]
+          );
+        }
+
+        if (!desaKelurahan) {
+          desaKelurahan = pickDistinct(
+            [findByLevels([8, 9, 10]), data?.locality],
+            [provinsi, kabupatenKota, kecamatan]
+          );
+        }
+      }
+    } catch {
+      // Gunakan hasil yang sudah diperoleh
+    }
+  }
+
+  return {
+    desaKelurahan: desaKelurahan || '-',
+    kecamatan: kecamatan || '-',
+    kabupatenKota: kabupatenKota || '-',
+    provinsi: provinsi || 'Indonesia',
+  };
 }
 
 export function normalizeWhatsApp(input: string): string {
