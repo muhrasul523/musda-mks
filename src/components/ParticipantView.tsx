@@ -764,12 +764,38 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                   </label>
                   <input
                     id="input-wa-awal"
-                    type="tel"
-                    inputMode="tel"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={16}
                     autoFocus
                     value={waInput}
+                    onKeyDown={(e) => {
+                      if (
+                        e.ctrlKey ||
+                        e.metaKey ||
+                        e.altKey ||
+                        [
+                          'Backspace',
+                          'Delete',
+                          'Tab',
+                          'Enter',
+                          'Escape',
+                          'ArrowLeft',
+                          'ArrowRight',
+                          'Home',
+                          'End',
+                        ].includes(e.key)
+                      ) {
+                        return;
+                      }
+                      if (!/^[0-9]$/.test(e.key)) {
+                        e.preventDefault();
+                      }
+                    }}
                     onChange={(e) => {
-                      setWaInput(e.target.value);
+                      const digitsOnly = e.target.value.replace(/\D/g, '');
+                      setWaInput(digitsOnly);
                       setWaError(null);
                     }}
                     placeholder="Contoh: 085342576682 atau 6285342576682"

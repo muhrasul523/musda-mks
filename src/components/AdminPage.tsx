@@ -2226,9 +2226,35 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </label>
                 <input
                   id="admin-reset-wa"
-                  type="tel"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={16}
                   value={resetWa}
-                  onChange={(e) => setResetWa(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.ctrlKey ||
+                      e.metaKey ||
+                      e.altKey ||
+                      [
+                        'Backspace',
+                        'Delete',
+                        'Tab',
+                        'Enter',
+                        'Escape',
+                        'ArrowLeft',
+                        'ArrowRight',
+                        'Home',
+                        'End',
+                      ].includes(e.key)
+                    ) {
+                      return;
+                    }
+                    if (!/^[0-9]$/.test(e.key)) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onChange={(e) => setResetWa(e.target.value.replace(/\D/g, ''))}
                   placeholder="Contoh: 6285342576682 atau 085342576682"
                   className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold tabular-nums text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
                 />
