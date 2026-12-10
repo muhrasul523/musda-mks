@@ -105,8 +105,8 @@ function setupDatabase() {
       ["og_image_url", "./assets/aistudio/image_0c4d7685.png"],
       ["sesi_aktif", DEFAULT_RUNDOWN_SESI[0].nama],
       ["sesi_berakhir_iso", defaultEnd],
-      ["target_lat", "-5.15836"],
-      ["target_lng", "119.44684"],
+      ["target_lat", "'-5.15836"],
+      ["target_lng", "'119.44684"],
       ["radius_meter", "150"],
       ["admin_pin", CONFIG_APP.DEFAULT_ADMIN_PIN],
       ["daftar_sesi", daftarSesiStr],
@@ -123,6 +123,10 @@ function setupDatabase() {
     ensureConfigKey_("daftar_departemen_json", "[]");
     ensureConfigKey_("layar_sesi", DEFAULT_RUNDOWN_SESI[0].nama);
     ensureConfigKey_("layar_link_text", "musda-dpd-mks.wadahdigital.my.id");
+    // Perbaiki otomatis jika target_lat / target_lng di Config sebelumnya kehilangan titik desimal akibat locale Indonesia
+    var repairedCfg = readConfigMap_();
+    setConfigValue_("target_lat", "'" + String(repairedCfg.target_lat));
+    setConfigValue_("target_lng", "'" + String(repairedCfg.target_lng));
     ensureConfigKey_("layar_barcode_url", "");
   }
 
@@ -658,10 +662,10 @@ function handleAdminSetSesi_(body) {
     setConfigValue_("radius_meter", String(Math.round(Number(body.radius_meter))));
   }
   if (body.target_lat !== undefined && !isNaN(Number(body.target_lat))) {
-    setConfigValue_("target_lat", String(Number(body.target_lat)));
+    setConfigValue_("target_lat", "'" + String(parseCoordinate_(body.target_lat, "lat", cfg.target_lat)));
   }
   if (body.target_lng !== undefined && !isNaN(Number(body.target_lng))) {
-    setConfigValue_("target_lng", String(Number(body.target_lng)));
+    setConfigValue_("target_lng", "'" + String(parseCoordinate_(body.target_lng, "lng", cfg.target_lng)));
   }
 
   return {
@@ -743,8 +747,9 @@ function handleAdminSaveLocation_(body) {
     return { ok: false, error: "Radius lokasi harus antara 10 hingga 50.000 meter." };
   }
 
-  setConfigValue_("target_lat", String(lat));
-  setConfigValue_("target_lng", String(lng));
+  // Simpan dengan awalan apostrof (') agar Google Sheets Locale Indonesia tidak mengubah titik desimal menjadi pemisah ribuan
+  setConfigValue_("target_lat", "'" + String(lat));
+  setConfigValue_("target_lng", "'" + String(lng));
   setConfigValue_("radius_meter", String(radius));
 
   return {
@@ -1228,8 +1233,8 @@ function readConfigMap_() {
     og_image_url: String(raw["og_image_url"] || "./assets/aistudio/image_0c4d7685.png"),
     sesi_aktif: sesiAktif,
     sesi_berakhir_iso: String(raw["sesi_berakhir_iso"] || new Date(new Date().getTime() + 90 * 60 * 1000).toISOString()),
-    target_lat: Number(raw["target_lat"] || -5.15836),
-    target_lng: Number(raw["target_lng"] || 119.44684),
+    target_lat: parseCoordinate_(raw["target_lat"], "lat", -5.15836),
+    target_lng: parseCoordinate_(raw["target_lng"], "lng", 119.44684),
     radius_meter: Number(raw["radius_meter"] || 150),
     admin_pin: String(raw["admin_pin"] || CONFIG_APP.DEFAULT_ADMIN_PIN),
     daftar_sesi: daftarSesi,
@@ -1241,14 +1246,56 @@ function readConfigMap_() {
   };
 }
 
+/**
+ * Mengurai koordinat secara aman dan memperbaiki otomatis nilai yang sempat
+ * kehilangan titik desimal akibat pemisah ribuan pada Google Sheets Locale Indonesia
+ * (contoh: -5156836 -> -5.156836, 119448944 -> 119.448944).
+ */
+function parseCoordinate_(rawVal, type, fallback) {
+  var maxAbs = type === "lat" ? 90 : 180;
+  var num;
+  if (typeof rawVal === "number") {
+    num = rawVal;
+  } else {
+    var str = String(rawVal === undefined || rawVal === null ? "" : rawVal).trim().replace(/^'+/, "");
+    if (!str) return fallback;
+    if (str.indexOf(",") !== -1 && str.indexOf(".") === -1) {
+      str = str.replace(",", ".");
+    }
+    num = Number(str);
+  }
+  if (isNaN(num) || !isFinite(num)) return fallback;
+  if (Math.abs(num) <= maxAbs) return num;
+
+  var exps = [6, 3, 9, 5, 4, 7, 8, 2, 1];
+  for (var i = 0; i < exps.length; i++) {
+    var c1 = num / Math.pow(10, exps[i]);
+    if (type === "lat" ? (c1 >= -12 && c1 <= 7) : (c1 >= 94 && c1 <= 142)) {
+      return c1;
+    }
+  }
+  for (var j = 0; j < exps.length; j++) {
+    var c2 = num / Math.pow(10, exps[j]);
+    if (Math.abs(c2) <= maxAbs) {
+      return c2;
+    }
+  }
+  return fallback;
+}
+
 function setConfigValue_(key, value) {
   var ss = getSpreadsheet_();
   var sheet = ss.getSheetByName(CONFIG_APP.SHEET_CONFIG);
   if (!sheet) return;
   var data = readSheetAsObjects_(sheet);
+  var isCoordKey = key === "target_lat" || key === "target_lng";
   for (var i = 0; i < data.rows.length; i++) {
     if (String(data.rows[i]["Key"] || "").trim() === key) {
-      sheet.getRange(data.rows[i]._rowNumber, data.headerMap["Value"]).setValue(value);
+      var cell = sheet.getRange(data.rows[i]._rowNumber, data.headerMap["Value"]);
+      if (isCoordKey) {
+        cell.setNumberFormat("@");
+      }
+      cell.setValue(value);
       return;
     }
   }

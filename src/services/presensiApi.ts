@@ -14,7 +14,7 @@ import {
   SubmitPresensiPayload,
   SubmitPresensiResponse,
 } from '../types/presensi';
-import { formatWhatsAppDisplay, normalizeWhatsApp } from '../utils/geo';
+import { formatWhatsAppDisplay, normalizeCoordinate, normalizeWhatsApp } from '../utils/geo';
 
 /**
  * ============================================================================
@@ -524,6 +524,8 @@ function normalizeDashboardPayload(data: DashboardData): DashboardData {
     recent_attendees: recentAttendees,
     config: {
       ...cfg,
+      target_lat: normalizeCoordinate(cfg.target_lat, 'lat', -5.15836),
+      target_lng: normalizeCoordinate(cfg.target_lng, 'lng', 119.44684),
       og_image_url: cfg.og_image_url || DEFAULT_EVENT_FLYER,
       daftar_sesi_detail: detail,
       daftar_sesi: detail.map((d) => d.nama),
