@@ -4,6 +4,11 @@ export interface SessionDefinition {
   durasi_menit: number;
 }
 
+export interface DepartmentDefinition {
+  nama: string;
+  singkatan: string;
+}
+
 export interface EventConfig {
   nama_kegiatan: string;
   logo_url: string;
@@ -15,6 +20,7 @@ export interface EventConfig {
   radius_meter: number;
   daftar_sesi: string[];
   daftar_sesi_detail: SessionDefinition[];
+  daftar_departemen: DepartmentDefinition[];
   layar_sesi: string;
   layar_link_text: string;
   layar_barcode_url: string;
@@ -33,6 +39,7 @@ export interface SessionRecap {
 
 export interface DepartmentRecap {
   departemen: string;
+  singkatan: string;
   hadir: number;
   total: number;
   persentase: number;
@@ -47,6 +54,7 @@ export interface DashboardData {
   total_hadir_unik_keseluruhan: number;
   rekap_sesi: SessionRecap[];
   rekap_departemen: DepartmentRecap[];
+  rekap_departemen_per_sesi: Record<string, DepartmentRecap[]>;
   sparkline: number[];
   server_time: string;
 }
@@ -115,6 +123,8 @@ export interface CheckParticipantResponse {
 
 export interface SubmitPresensiPayload {
   wa: string;
+  nama_lengkap?: string;
+  departemen?: string;
   device_id: string;
   sesi: string;
   latitude: number;
@@ -133,6 +143,7 @@ export interface SubmitPresensiResponse {
   code?: string;
   error?: string;
   message?: string;
+  peserta?: Participant;
   bukti_presensi?: AttendanceReceipt;
   riwayat_peserta?: ParticipantSessionRecord[];
   dashboard?: DashboardData;

@@ -4,6 +4,7 @@ import {
   AttendanceReceipt,
   CheckParticipantResponse,
   DashboardData,
+  DepartmentDefinition,
   DepartmentRecap,
   EventConfig,
   ParticipantSessionRecord,
@@ -42,18 +43,11 @@ export const EVENT_META = {
   address: 'Jl. Adiyaksa Baru, Pandang, Kec. Panakkukang, Kota Makassar, Sulawesi Selatan',
   dateLabel: 'Sabtu, 12 Desember 2026 / 3 Rajab 1448 H',
   timeLabel: 'Pukul 08:00 sd Selesai WITA',
-  website: 'wahdahmakassar.or.id',
+  website: 'musda-dpd-mks.wadahdigital.my.id',
 };
 
 /**
- * Sesi & durasi persis mengikuti Rundown Acara Musda V DPD Wahdah Islamiyah Makassar:
- * - Registrasi Peserta (07.00 - 08.30) = 90 menit
- * - Sidang Pleno I (11.30 - 12.00)     = 30 menit
- * - Sidang Pleno II (13.30 - 14.30)    = 60 menit
- * - Sidang Pleno III (14.30 - 15.15)   = 45 menit
- * - Sidang Pleno IV (16.00 - 16.30)    = 30 menit
- * - Sidang Pleno V (16.30 - 17.00)     = 30 menit
- * - Sidang Pleno VI (17.00 - 18.00)    = 60 menit
+ * Sesi & durasi persis mengikuti Rundown Acara Musda V DPD Wahdah Islamiyah Makassar
  */
 export const DEFAULT_RUNDOWN_SESSIONS: SessionDefinition[] = [
   {
@@ -93,6 +87,27 @@ export const DEFAULT_RUNDOWN_SESSIONS: SessionDefinition[] = [
   },
 ];
 
+export const DEFAULT_DEPARTMENTS: DepartmentDefinition[] = [
+  { nama: 'Departemen Dakwah & Kaderisasi', singkatan: 'DAKWAH' },
+  { nama: 'Departemen Pendidikan & Tarbiyah', singkatan: 'TARBIYAH' },
+  { nama: 'Departemen Sosial & Kesehatan', singkatan: 'SOSKES' },
+  { nama: 'Departemen Ekonomi & Keuangan', singkatan: 'EKONOMI' },
+  { nama: 'Departemen Humas & Infokom', singkatan: 'INFOKOM' },
+  { nama: 'Kesekretariatan & Panitia Musda V', singkatan: 'SEKRET' },
+];
+
+export function makeDefaultAbbrev(name: string): string {
+  const clean = name.replace(/^departemen\s+/i, '').trim();
+  if (!clean) return 'DEPT';
+  const words = clean.split(/[\s&/-]+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 7).toUpperCase();
+  return words
+    .map((w) => w.charAt(0))
+    .join('')
+    .slice(0, 6)
+    .toUpperCase();
+}
+
 /* ============================================================================
  * DATA SIMULASI REALISTIS (AKTIF OTOMATIS SEBELUM GAS_URL DIISI)
  * ============================================================================ */
@@ -110,13 +125,13 @@ interface MockDatabaseState {
   config: EventConfig;
   participants: MockParticipantRecord[];
   baseDepartmentTotals: Record<string, number>;
-  baseDepartmentHadir: Record<string, number>;
+  baseDepartmentHadirPerSession: Record<string, Record<string, number>>;
   baseSessionCounts: Record<string, { valid: number; luar: number }>;
   baseUniqueCount: number;
   receipts: AttendanceReceipt[];
 }
 
-const DEMO_DB_KEY = 'presensi_demo_musda_v_rundown_v4';
+const DEMO_DB_KEY = 'presensi_demo_musda_v_dept_v5';
 
 function createSeedReceipts(): AttendanceReceipt[] {
   const now = Date.now();
@@ -131,7 +146,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s0,
       id_peserta: 'MUSDA-001',
       nama_lengkap: 'Ust. Ahmad Fauzi, S.Pd.I.',
-      departemen: 'Departemen Dakwah & Kaderisasi',
+      departemen: DEFAULT_DEPARTMENTS[0].nama,
       nomor_wa: '081234567890',
       jarak_meter: 28,
       akurasi_meter: 12,
@@ -147,7 +162,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s0,
       id_peserta: 'MUSDA-002',
       nama_lengkap: 'Muhammad Syahrul Ramadhan',
-      departemen: 'Departemen Humas & Infokom',
+      departemen: DEFAULT_DEPARTMENTS[4].nama,
       nomor_wa: '081298765432',
       jarak_meter: 42,
       akurasi_meter: 14,
@@ -163,7 +178,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s0,
       id_peserta: 'MUSDA-003',
       nama_lengkap: 'H. Abdurrahman Hakim, M.Pd.',
-      departemen: 'Departemen Pendidikan & Tarbiyah',
+      departemen: DEFAULT_DEPARTMENTS[1].nama,
       nomor_wa: '081311223344',
       jarak_meter: 35,
       akurasi_meter: 10,
@@ -179,7 +194,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s0,
       id_peserta: 'MUSDA-004',
       nama_lengkap: 'Ir. Hendra Kusuma Wijaya',
-      departemen: 'Departemen Ekonomi & Keuangan',
+      departemen: DEFAULT_DEPARTMENTS[3].nama,
       nomor_wa: '085612345678',
       jarak_meter: 1420,
       akurasi_meter: 22,
@@ -195,7 +210,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s1,
       id_peserta: 'MUSDA-002',
       nama_lengkap: 'Muhammad Syahrul Ramadhan',
-      departemen: 'Departemen Humas & Infokom',
+      departemen: DEFAULT_DEPARTMENTS[4].nama,
       nomor_wa: '081298765432',
       jarak_meter: 24,
       akurasi_meter: 11,
@@ -211,7 +226,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s1,
       id_peserta: 'MUSDA-003',
       nama_lengkap: 'H. Abdurrahman Hakim, M.Pd.',
-      departemen: 'Departemen Pendidikan & Tarbiyah',
+      departemen: DEFAULT_DEPARTMENTS[1].nama,
       nomor_wa: '081311223344',
       jarak_meter: 31,
       akurasi_meter: 9,
@@ -227,7 +242,7 @@ function createSeedReceipts(): AttendanceReceipt[] {
       sesi: s1,
       id_peserta: 'MUSDA-005',
       nama_lengkap: 'dr. Fadhil Mubarak',
-      departemen: 'Departemen Sosial & Kesehatan',
+      departemen: DEFAULT_DEPARTMENTS[2].nama,
       nomor_wa: '081577889900',
       jarak_meter: 62,
       akurasi_meter: 15,
@@ -245,6 +260,9 @@ function createInitialMockState(): MockDatabaseState {
   const endIso = new Date(Date.now() + activeSession.durasi_menit * 60 * 1000).toISOString();
   const names = DEFAULT_RUNDOWN_SESSIONS.map((s) => s.nama);
 
+  const s0 = DEFAULT_RUNDOWN_SESSIONS[0].nama;
+  const s1 = DEFAULT_RUNDOWN_SESSIONS[1].nama;
+
   return {
     admin_pin: '2026',
     config: {
@@ -258,78 +276,84 @@ function createInitialMockState(): MockDatabaseState {
       radius_meter: 150,
       daftar_sesi: names,
       daftar_sesi_detail: DEFAULT_RUNDOWN_SESSIONS.map((s) => ({ ...s })),
+      daftar_departemen: DEFAULT_DEPARTMENTS.map((d) => ({ ...d })),
       layar_sesi: activeSession.nama,
-      layar_link_text: '',
+      layar_link_text: 'musda-dpd-mks.wadahdigital.my.id',
       layar_barcode_url: '',
     },
     participants: [
       {
         id_peserta: 'MUSDA-001',
         nama_lengkap: 'Ust. Ahmad Fauzi, S.Pd.I.',
-        departemen: 'Departemen Dakwah & Kaderisasi',
+        departemen: DEFAULT_DEPARTMENTS[0].nama,
         nomor_wa: '081234567890',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-002',
         nama_lengkap: 'Muhammad Syahrul Ramadhan',
-        departemen: 'Departemen Humas & Infokom',
+        departemen: DEFAULT_DEPARTMENTS[4].nama,
         nomor_wa: '081298765432',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-003',
         nama_lengkap: 'H. Abdurrahman Hakim, M.Pd.',
-        departemen: 'Departemen Pendidikan & Tarbiyah',
+        departemen: DEFAULT_DEPARTMENTS[1].nama,
         nomor_wa: '081311223344',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-004',
         nama_lengkap: 'Ir. Hendra Kusuma Wijaya',
-        departemen: 'Departemen Ekonomi & Keuangan',
+        departemen: DEFAULT_DEPARTMENTS[3].nama,
         nomor_wa: '085612345678',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-005',
         nama_lengkap: 'dr. Fadhil Mubarak',
-        departemen: 'Departemen Sosial & Kesehatan',
+        departemen: DEFAULT_DEPARTMENTS[2].nama,
         nomor_wa: '081577889900',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-006',
         nama_lengkap: 'Ust. Zulkifli Mansyur, Lc.',
-        departemen: 'Kesekretariatan & Panitia Musda V',
+        departemen: DEFAULT_DEPARTMENTS[5].nama,
         nomor_wa: '082144556677',
         device_id: '',
       },
     ],
     baseDepartmentTotals: {
-      'Departemen Dakwah & Kaderisasi': 32,
-      'Departemen Pendidikan & Tarbiyah': 28,
-      'Departemen Sosial & Kesehatan': 22,
-      'Departemen Ekonomi & Keuangan': 20,
-      'Departemen Humas & Infokom': 18,
-      'Kesekretariatan & Panitia Musda V': 24,
+      [DEFAULT_DEPARTMENTS[0].nama]: 32,
+      [DEFAULT_DEPARTMENTS[1].nama]: 28,
+      [DEFAULT_DEPARTMENTS[2].nama]: 22,
+      [DEFAULT_DEPARTMENTS[3].nama]: 20,
+      [DEFAULT_DEPARTMENTS[4].nama]: 18,
+      [DEFAULT_DEPARTMENTS[5].nama]: 24,
     },
-    baseDepartmentHadir: {
-      'Departemen Dakwah & Kaderisasi': 28,
-      'Departemen Pendidikan & Tarbiyah': 24,
-      'Departemen Sosial & Kesehatan': 18,
-      'Departemen Ekonomi & Keuangan': 17,
-      'Departemen Humas & Infokom': 16,
-      'Kesekretariatan & Panitia Musda V': 22,
+    baseDepartmentHadirPerSession: {
+      [s0]: {
+        [DEFAULT_DEPARTMENTS[0].nama]: 30,
+        [DEFAULT_DEPARTMENTS[1].nama]: 26,
+        [DEFAULT_DEPARTMENTS[2].nama]: 21,
+        [DEFAULT_DEPARTMENTS[3].nama]: 18,
+        [DEFAULT_DEPARTMENTS[4].nama]: 17,
+        [DEFAULT_DEPARTMENTS[5].nama]: 23,
+      },
+      [s1]: {
+        [DEFAULT_DEPARTMENTS[0].nama]: 28,
+        [DEFAULT_DEPARTMENTS[1].nama]: 23,
+        [DEFAULT_DEPARTMENTS[2].nama]: 17,
+        [DEFAULT_DEPARTMENTS[3].nama]: 17,
+        [DEFAULT_DEPARTMENTS[4].nama]: 15,
+        [DEFAULT_DEPARTMENTS[5].nama]: 22,
+      },
     },
     baseSessionCounts: {
-      [DEFAULT_RUNDOWN_SESSIONS[0].nama]: { valid: 135, luar: 3 },
-      [DEFAULT_RUNDOWN_SESSIONS[1].nama]: { valid: 122, luar: 4 },
-      [DEFAULT_RUNDOWN_SESSIONS[2].nama]: { valid: 0, luar: 0 },
-      [DEFAULT_RUNDOWN_SESSIONS[3].nama]: { valid: 0, luar: 0 },
-      [DEFAULT_RUNDOWN_SESSIONS[4].nama]: { valid: 0, luar: 0 },
-      [DEFAULT_RUNDOWN_SESSIONS[5].nama]: { valid: 0, luar: 0 },
-      [DEFAULT_RUNDOWN_SESSIONS[6].nama]: { valid: 0, luar: 0 },
+      [s0]: { valid: 135, luar: 3 },
+      [s1]: { valid: 122, luar: 4 },
     },
     baseUniqueCount: 138,
     receipts: createSeedReceipts(),
@@ -353,12 +377,21 @@ function loadMockState(): MockDatabaseState {
     if (!parsed.config.og_image_url) {
       parsed.config.og_image_url = DEFAULT_EVENT_FLYER;
     }
-    if (!Array.isArray(parsed.config.daftar_sesi_detail) || parsed.config.daftar_sesi_detail.length === 0) {
+    if (
+      !Array.isArray(parsed.config.daftar_sesi_detail) ||
+      parsed.config.daftar_sesi_detail.length === 0
+    ) {
       parsed.config.daftar_sesi_detail = parsed.config.daftar_sesi.map((nama) => ({
         nama,
         waktu: '',
         durasi_menit: 30,
       }));
+    }
+    if (
+      !Array.isArray(parsed.config.daftar_departemen) ||
+      parsed.config.daftar_departemen.length === 0
+    ) {
+      parsed.config.daftar_departemen = DEFAULT_DEPARTMENTS.map((d) => ({ ...d }));
     }
     if (!parsed.config.layar_sesi) {
       parsed.config.layar_sesi = parsed.config.sesi_aktif;
@@ -395,12 +428,10 @@ function buildMockParticipantHistory(
 }
 
 function buildMockDashboard(state: MockDatabaseState): DashboardData {
-  const totalTerdaftar = Object.values(state.baseDepartmentTotals).reduce((a, b) => a + b, 0);
+  const newRegisteredCount = Math.max(0, state.participants.length - 6);
+  const baseTotal = Object.values(state.baseDepartmentTotals).reduce((a, b) => a + b, 0);
+  const totalTerdaftar = baseTotal + newRegisteredCount;
   const sesiAktif = state.config.sesi_aktif;
-
-  const extraReceiptsActiveValid = state.receipts.filter(
-    (r) => r.sesi === sesiAktif && r.status === 'VALID'
-  );
 
   const rekapSesi: SessionRecap[] = state.config.daftar_sesi_detail.map((sesiDef) => {
     const nama = sesiDef.nama;
@@ -427,21 +458,37 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
   const activeValid = activeSessionEntry ? activeSessionEntry.hadir_valid : 0;
   const activeLuar = activeSessionEntry ? activeSessionEntry.luar_lokasi : 0;
 
-  const rekapDepartemen: DepartmentRecap[] = Object.keys(state.baseDepartmentTotals).map((dept) => {
-    const total = state.baseDepartmentTotals[dept];
-    const baseHadir =
-      sesiAktif === DEFAULT_RUNDOWN_SESSIONS[1].nama
-        ? state.baseDepartmentHadir[dept] || 0
-        : Math.round((activeValid / Math.max(1, totalTerdaftar)) * total);
-    const extraDept = extraReceiptsActiveValid.filter((r) => r.departemen === dept).length;
-    const hadir = Math.min(total, baseHadir + extraDept);
-    return {
-      departemen: dept,
-      hadir,
-      total,
-      persentase: total > 0 ? Math.round((hadir / total) * 1000) / 10 : 0,
-    };
+  // Hitung rekap departemen per sesi
+  const rekapDepartemenPerSesi: Record<string, DepartmentRecap[]> = {};
+  state.config.daftar_sesi_detail.forEach((sesiDef) => {
+    const sName = sesiDef.nama;
+    const basePerDept = state.baseDepartmentHadirPerSession[sName] || {};
+    const validReceiptsInSession = state.receipts.filter(
+      (r) => r.sesi === sName && r.status === 'VALID'
+    );
+
+    rekapDepartemenPerSesi[sName] = state.config.daftar_departemen.map((deptDef) => {
+      const extraRegisteredInDept = state.participants
+        .slice(6)
+        .filter((p) => p.departemen === deptDef.nama).length;
+      const total = (state.baseDepartmentTotals[deptDef.nama] || 0) + extraRegisteredInDept;
+      const baseHadir = basePerDept[deptDef.nama] || 0;
+      const extraHadir = validReceiptsInSession.filter((r) => r.departemen === deptDef.nama).length;
+      const hadir = total > 0 ? Math.min(total, baseHadir + extraHadir) : baseHadir + extraHadir;
+      return {
+        departemen: deptDef.nama,
+        singkatan: deptDef.singkatan || makeDefaultAbbrev(deptDef.nama),
+        hadir,
+        total: Math.max(total, hadir),
+        persentase:
+          Math.max(total, hadir) > 0
+            ? Math.round((hadir / Math.max(total, hadir)) * 1000) / 10
+            : 0,
+      };
+    });
   });
+
+  const rekapDepartemen = rekapDepartemenPerSesi[sesiAktif] || [];
 
   const uniqueNewValid = new Set(
     state.receipts.filter((r) => r.status === 'VALID').map((r) => normalizeWhatsApp(r.nomor_wa))
@@ -467,15 +514,16 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
     total_hadir_unik_keseluruhan: Math.min(totalTerdaftar, state.baseUniqueCount + uniqueNewValid),
     rekap_sesi: rekapSesi,
     rekap_departemen: rekapDepartemen,
+    rekap_departemen_per_sesi: rekapDepartemenPerSesi,
     sparkline,
     server_time: new Date().toISOString(),
   };
 }
 
 export const DEMO_SAMPLE_WA_NUMBERS = [
-  { wa: '081234567890', nama: 'Ust. Ahmad Fauzi, S.Pd.I.', dept: 'Departemen Dakwah & Kaderisasi' },
-  { wa: '081298765432', nama: 'Muhammad Syahrul Ramadhan', dept: 'Departemen Humas & Infokom' },
-  { wa: '081311223344', nama: 'H. Abdurrahman Hakim, M.Pd.', dept: 'Departemen Pendidikan & Tarbiyah' },
+  { wa: '081234567890', nama: 'Ust. Ahmad Fauzi, S.Pd.I.', dept: DEFAULT_DEPARTMENTS[0].nama },
+  { wa: '081298765432', nama: 'Muhammad Syahrul Ramadhan', dept: DEFAULT_DEPARTMENTS[4].nama },
+  { wa: '081311223344', nama: 'H. Abdurrahman Hakim, M.Pd.', dept: DEFAULT_DEPARTMENTS[1].nama },
 ];
 
 /* ============================================================================
@@ -506,13 +554,56 @@ function normalizeDashboardPayload(data: DashboardData): DashboardData {
           return match || { nama, waktu: '', durasi_menit: 30 };
         });
 
+  const departments: DepartmentDefinition[] =
+    Array.isArray(cfg.daftar_departemen) && cfg.daftar_departemen.length > 0
+      ? cfg.daftar_departemen.map((d) => ({
+          nama: d.nama,
+          singkatan: (d.singkatan || makeDefaultAbbrev(d.nama)).toUpperCase(),
+        }))
+      : DEFAULT_DEPARTMENTS.map((d) => ({ ...d }));
+
+  const deptAbbrevMap: Record<string, string> = {};
+  departments.forEach((d) => {
+    deptAbbrevMap[d.nama] = d.singkatan;
+  });
+
+  const normalizedActiveDept: DepartmentRecap[] = (data.rekap_departemen || []).map((d) => ({
+    ...d,
+    singkatan: d.singkatan || deptAbbrevMap[d.departemen] || makeDefaultAbbrev(d.departemen),
+  }));
+
+  const rawPerSesi = data.rekap_departemen_per_sesi || {};
+  const normalizedPerSesi: Record<string, DepartmentRecap[]> = {};
+  detail.forEach((s) => {
+    const rows = rawPerSesi[s.nama];
+    if (Array.isArray(rows) && rows.length > 0) {
+      normalizedPerSesi[s.nama] = rows.map((d) => ({
+        ...d,
+        singkatan: d.singkatan || deptAbbrevMap[d.departemen] || makeDefaultAbbrev(d.departemen),
+      }));
+    } else if (s.nama === cfg.sesi_aktif && normalizedActiveDept.length > 0) {
+      normalizedPerSesi[s.nama] = normalizedActiveDept;
+    } else {
+      normalizedPerSesi[s.nama] = departments.map((d) => ({
+        departemen: d.nama,
+        singkatan: d.singkatan,
+        hadir: 0,
+        total: 0,
+        persentase: 0,
+      }));
+    }
+  });
+
   return {
     ...data,
+    rekap_departemen: normalizedActiveDept,
+    rekap_departemen_per_sesi: normalizedPerSesi,
     config: {
       ...cfg,
       og_image_url: cfg.og_image_url || DEFAULT_EVENT_FLYER,
       daftar_sesi_detail: detail,
       daftar_sesi: detail.map((d) => d.nama),
+      daftar_departemen: departments,
       layar_sesi: cfg.layar_sesi || cfg.sesi_aktif,
       layar_link_text: cfg.layar_link_text || '',
       layar_barcode_url: cfg.layar_barcode_url || '',
@@ -544,7 +635,7 @@ export async function checkParticipant(
   selectedSesi?: string
 ): Promise<CheckParticipantResponse> {
   if (!isGasConfigured()) {
-    await new Promise((r) => setTimeout(r, 220));
+    await new Promise((r) => setTimeout(r, 200));
     const state = loadMockState();
     const waNorm = normalizeWhatsApp(wa);
     if (!waNorm || waNorm.length < 9) {
@@ -556,7 +647,7 @@ export async function checkParticipant(
         ok: false,
         code: 'NOT_FOUND',
         error:
-          'Nomor WhatsApp belum terdaftar di daftar peserta Musda V. Silakan periksa kembali atau hubungi panitia.',
+          'Nomor WhatsApp baru terdeteksi. Silakan isi Nama Lengkap dan pilih Departemen di bawah ini.',
       };
     }
     if (found.device_id && found.device_id !== deviceId) {
@@ -603,19 +694,11 @@ export async function submitPresensi(
   payload: SubmitPresensiPayload
 ): Promise<SubmitPresensiResponse> {
   if (!isGasConfigured()) {
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 280));
     const state = loadMockState();
     const waNorm = normalizeWhatsApp(payload.wa);
-    const participant = state.participants.find((p) => normalizeWhatsApp(p.nomor_wa) === waNorm);
-    if (!participant) {
-      return { ok: false, error: 'Nama peserta tidak ditemukan.' };
-    }
-    if (participant.device_id && participant.device_id !== payload.device_id) {
-      return {
-        ok: false,
-        code: 'DEVICE_MISMATCH',
-        error: 'Nomor WhatsApp ini sudah digunakan pada HP lain.',
-      };
+    if (!waNorm || waNorm.length < 9) {
+      return { ok: false, error: 'Masukkan nomor WhatsApp yang valid (minimal 9 digit).' };
     }
 
     const otherUsingDevice = state.participants.find(
@@ -629,21 +712,58 @@ export async function submitPresensi(
       };
     }
 
+    let participant = state.participants.find((p) => normalizeWhatsApp(p.nomor_wa) === waNorm);
+    if (!participant) {
+      const nama = (payload.nama_lengkap || '').trim();
+      const dept = (payload.departemen || '').trim();
+      if (!nama) {
+        return { ok: false, error: 'Silakan isi Nama Lengkap Anda terlebih dahulu.' };
+      }
+      if (!dept) {
+        return { ok: false, error: 'Silakan pilih Departemen Anda terlebih dahulu.' };
+      }
+      const nextNum = state.participants.length + 1;
+      const newParticipant: MockParticipantRecord = {
+        id_peserta: `MUSDA-${String(nextNum).padStart(3, '0')}`,
+        nama_lengkap: nama,
+        departemen: dept,
+        nomor_wa: formatWhatsAppDisplay(waNorm),
+        device_id: payload.device_id,
+      };
+      state.participants.push(newParticipant);
+      participant = newParticipant;
+    } else {
+      if (participant.device_id && participant.device_id !== payload.device_id) {
+        return {
+          ok: false,
+          code: 'DEVICE_MISMATCH',
+          error: 'Nomor WhatsApp ini sudah digunakan pada HP lain.',
+        };
+      }
+      participant.device_id = payload.device_id;
+    }
+
     const existing = state.receipts.find(
       (r) => normalizeWhatsApp(r.nomor_wa) === waNorm && r.sesi === payload.sesi
     );
     if (existing) {
+      saveMockState(state);
       return {
         ok: true,
         duplicate: true,
         message: `Kehadiran Anda pada sesi ${payload.sesi} sudah tercatat.`,
+        peserta: {
+          id_peserta: participant.id_peserta,
+          nama_lengkap: participant.nama_lengkap,
+          departemen: participant.departemen,
+          nomor_wa: formatWhatsAppDisplay(participant.nomor_wa),
+          device_locked: true,
+        },
         bukti_presensi: existing,
         riwayat_peserta: buildMockParticipantHistory(state, waNorm),
         dashboard: buildMockDashboard(state),
       };
     }
-
-    participant.device_id = payload.device_id;
 
     const status: 'VALID' | 'DI LUAR LOKASI' =
       payload.jarak_meter <= state.config.radius_meter ? 'VALID' : 'DI LUAR LOKASI';
@@ -677,6 +797,13 @@ export async function submitPresensi(
         status === 'VALID'
           ? 'Alhamdulillah, kehadiran Anda tercatat sah.'
           : 'Catatan kehadiran masuk, namun lokasi berada di luar area acara.',
+      peserta: {
+        id_peserta: participant.id_peserta,
+        nama_lengkap: participant.nama_lengkap,
+        departemen: participant.departemen,
+        nomor_wa: formatWhatsAppDisplay(participant.nomor_wa),
+        device_locked: true,
+      },
       bukti_presensi: receipt,
       riwayat_peserta: buildMockParticipantHistory(state, waNorm),
       dashboard: buildMockDashboard(state),
@@ -835,6 +962,46 @@ export async function adminSaveSessions(
     action: 'admin_save_sessions',
     pin,
     sessions,
+  });
+  if (res.dashboard) res.dashboard = normalizeDashboardPayload(res.dashboard);
+  return res;
+}
+
+export async function adminSaveDepartments(
+  pin: string,
+  departments: DepartmentDefinition[]
+): Promise<AdminActionResponse> {
+  if (!isGasConfigured()) {
+    await new Promise((r) => setTimeout(r, 200));
+    const state = loadMockState();
+    if (pin.trim() !== state.admin_pin) {
+      return { ok: false, error: 'PIN Admin salah. (PIN default: 2026)' };
+    }
+    const cleaned = departments
+      .map((d) => ({
+        nama: d.nama.trim(),
+        singkatan: (d.singkatan.trim() || makeDefaultAbbrev(d.nama.trim())).toUpperCase(),
+      }))
+      .filter((d) => d.nama.length > 0);
+
+    if (cleaned.length === 0) {
+      return { ok: false, error: 'Minimal harus ada 1 departemen.' };
+    }
+
+    state.config.daftar_departemen = cleaned;
+    saveMockState(state);
+
+    return {
+      ok: true,
+      message: `Daftar departemen berhasil diperbarui (${cleaned.length} departemen).`,
+      dashboard: buildMockDashboard(state),
+    };
+  }
+
+  const res = await postToGas<AdminActionResponse>({
+    action: 'admin_save_departments',
+    pin,
+    departments,
   });
   if (res.dashboard) res.dashboard = normalizeDashboardPayload(res.dashboard);
   return res;

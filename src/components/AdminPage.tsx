@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Building2,
   Check,
   CheckCircle2,
   ClipboardList,
@@ -28,10 +29,16 @@ import {
   Users,
 } from 'lucide-react';
 import codeGsRaw from '../../Code.gs?raw';
-import { AttendanceReceipt, DashboardData, SessionDefinition } from '../types/presensi';
+import {
+  AttendanceReceipt,
+  DashboardData,
+  DepartmentDefinition,
+  SessionDefinition,
+} from '../types/presensi';
 import {
   adminResetDevice,
   adminSaveBranding,
+  adminSaveDepartments,
   adminSaveLayar,
   adminSaveSessions,
   adminSetSession,
@@ -40,6 +47,7 @@ import {
   EVENT_META,
   fetchAdminRecords,
   isGasConfigured,
+  makeDefaultAbbrev,
 } from '../services/presensiApi';
 import {
   clearLocalParticipantCache,
@@ -58,7 +66,7 @@ interface AdminPageProps {
   onLocalCacheCleared: () => void;
 }
 
-type AdminTab = 'results' | 'session' | 'layar' | 'device' | 'branding';
+type AdminTab = 'results' | 'session' | 'departments' | 'layar' | 'device' | 'branding';
 
 export const AdminPage: React.FC<AdminPageProps> = ({
   dashboard,
@@ -78,8 +86,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Tab aktif
   const [activeTab, setActiveTab] = useState<AdminTab>('results');
 
-  // Tab 1: Hasil Presensi Per Sesi
+  // Salin Code.gs
+  const [copiedCodeGs, setCopiedCodeGs] = useState(false);
+
+  // Tab 1: Hasil Presensi Per Sesi & Departemen
   const [filterSesi, setFilterSesi] = useState<string>(config.sesi_aktif);
+  const [filterDept, setFilterDept] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'VALID' | 'DI LUAR LOKASI'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [records, setRecords] = useState<AttendanceReceipt[]>([]);
@@ -98,7 +110,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   );
   const [sessionsSaving, setSessionsSaving] = useState(false);
 
-  // Tab 3: Pengaturan Layar (/layar)
+  // Tab 3: Kelola Daftar Departemen (Nama & Singkatan)
+  const [editableDepartments, setEditableDepartments] = useState<DepartmentDefinition[]>(() =>
+    config.daftar_departemen.map((d) => ({ ...d }))
+  );
+  const [departmentsSaving, setDepartmentsSaving] = useState(false);
+
+  // Tab 4: Pengaturan Layar (/layar)
   const [layarSesi, setLayarSesi] = useState(config.layar_sesi || config.sesi_aktif);
   const [layarLinkText, setLayarLinkText] = useState(config.layar_link_text || '');
   const [layarBarcodeUrlInput, setLayarBarcodeUrlInput] = useState(
@@ -109,11 +127,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [layarSaving, setLayarSaving] = useState(false);
   const [copiedLayarUrl, setCopiedLayarUrl] = useState(false);
 
-  // Tab 4: Reset Perangkat
+  // Tab 5: Reset Perangkat
   const [resetWa, setResetWa] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
 
-  // Tab 5: Logo (terpisah) & Preview Link WhatsApp (terpisah, ukuran asli)
+  // Tab 6: Logo (terpisah) & Preview Link WhatsApp (terpisah, ukuran asli)
   const [eventName, setEventName] = useState(config.nama_kegiatan);
   const [logoUrlInput, setLogoUrlInput] = useState(
     config.logo_url.startsWith('data:') ? '' : config.logo_url
@@ -147,6 +165,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setDurationMinutes(matchedDef.durasi_menit);
     }
     setEditableSessions(config.daftar_sesi_detail.map((s) => ({ ...s })));
+    setEditableDepartments(config.daftar_departemen.map((d) => ({ ...d })));
     setRadiusMeter(config.radius_meter);
     setLayarSesi(config.layar_sesi || config.sesi_aktif);
     setLayarLinkText(config.layar_link_text || '');
@@ -191,8 +210,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const { publicPageUrl, layarPageUrl } = useMemo(() => {
     if (typeof window === 'undefined') {
       return {
-        publicPageUrl: 'https://wahdahmakassar.or.id/presensi-musda-v/',
-        layarPageUrl: 'https://wahdahmakassar.or.id/presensi-musda-v/layar',
+        publicPageUrl: 'https://musda-dpd-mks.wadahdigital.my.id/',
+        layarPageUrl: 'https://musda-dpd-mks.wadahdigital.my.id/layar',
       };
     }
     const u = new URL(window.location.href);
@@ -234,6 +253,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return records.filter((rec) => {
       if (filterStatus !== 'ALL' && rec.status !== filterStatus) return false;
+      if (filterDept !== 'ALL' && rec.departemen !== filterDept) return false;
       if (!q) return true;
       return (
         rec.nama_lengkap.toLowerCase().includes(q) ||
@@ -243,7 +263,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         rec.kecamatan.toLowerCase().includes(q)
       );
     });
-  }, [records, filterStatus, searchQuery]);
+  }, [records, filterStatus, filterDept, searchQuery]);
 
   const selectedSessionSummary = useMemo(() => {
     if (filterSesi === 'ALL') {
@@ -269,19 +289,44 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     };
   }, [filterSesi, records, dashboard.rekap_sesi, dashboard.persentase_sesi_aktif]);
 
-  // Download file Code.gs langsung dari halaman Admin
-  const handleDownloadCodeGs = () => {
-    const blob = new Blob([codeGsRaw], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'Code.gs';
-    a.click();
-    URL.revokeObjectURL(url);
-    setFeedback({
-      type: 'success',
-      text: 'File Code.gs berhasil diunduh. Salin isinya ke Google Apps Script lalu Deploy ulang sebagai Web App.',
-    });
+  // Rekap departemen untuk sesi yang sedang difilter di Tab Hasil Per Sesi
+  const activeFilterDeptSummary = useMemo(() => {
+    if (filterSesi !== 'ALL' && dashboard.rekap_departemen_per_sesi?.[filterSesi]) {
+      return dashboard.rekap_departemen_per_sesi[filterSesi];
+    }
+    return dashboard.rekap_departemen || [];
+  }, [filterSesi, dashboard.rekap_departemen_per_sesi, dashboard.rekap_departemen]);
+
+  // Salin Code.gs langsung ke clipboard (tanpa download)
+  const handleCopyCodeGs = async () => {
+    try {
+      await navigator.clipboard.writeText(codeGsRaw);
+      setCopiedCodeGs(true);
+      setFeedback({
+        type: 'success',
+        text: 'Seluruh isi Code.gs berhasil disalin ke clipboard. Tempel langsung di Google Apps Script lalu Deploy ulang.',
+      });
+      window.setTimeout(() => setCopiedCodeGs(false), 2600);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = codeGsRaw;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setCopiedCodeGs(true);
+        setFeedback({
+          type: 'success',
+          text: 'Seluruh isi Code.gs berhasil disalin ke clipboard.',
+        });
+        window.setTimeout(() => setCopiedCodeGs(false), 2600);
+      } catch {
+        setFeedback({ type: 'error', text: 'Gagal menyalin Code.gs ke clipboard.' });
+      }
+    }
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
@@ -444,6 +489,76 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
+  // Kelola Tambah / Edit / Hapus Departemen (Nama & Singkatan)
+  const handleUpdateDepartment = (
+    idx: number,
+    field: keyof DepartmentDefinition,
+    value: string
+  ) => {
+    setEditableDepartments((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        if (field === 'singkatan') {
+          return { ...item, singkatan: value.toUpperCase() };
+        }
+        return { ...item, nama: value };
+      })
+    );
+  };
+
+  const handleAddDepartmentRow = () => {
+    setEditableDepartments((prev) => [
+      ...prev,
+      {
+        nama: '',
+        singkatan: '',
+      },
+    ]);
+  };
+
+  const handleRemoveDepartmentRow = (idx: number) => {
+    if (editableDepartments.length <= 1) return;
+    setEditableDepartments((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleSaveDepartments = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    const validRows = editableDepartments
+      .filter((d) => d.nama.trim().length > 0)
+      .map((d) => ({
+        nama: d.nama.trim(),
+        singkatan: (d.singkatan.trim() || makeDefaultAbbrev(d.nama.trim())).toUpperCase(),
+      }));
+
+    if (validRows.length === 0) {
+      setFeedback({ type: 'error', text: 'Minimal harus ada 1 departemen.' });
+      return;
+    }
+
+    setDepartmentsSaving(true);
+    setFeedback(null);
+    try {
+      const res = await adminSaveDepartments(unlockedPin, validRows);
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal menyimpan daftar departemen.' });
+      } else {
+        if (res.dashboard) onDashboardUpdate(res.dashboard);
+        setFeedback({
+          type: 'success',
+          text: res.message || 'Daftar departemen & singkatan berhasil disimpan.',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan daftar departemen.',
+      });
+    } finally {
+      setDepartmentsSaving(false);
+    }
+  };
+
   // Upload Barcode khusus /layar
   const handleUploadLayarBarcode = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -455,7 +570,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setLayarBarcodeUrlInput('');
       setFeedback({
         type: 'success',
-        text: `Gambar barcode "${file.name}" siap disimpan untuk tampilan /layar.`,
+        text: `Gambar barcode "${file.name}" siap disimpan ke Google Drive untuk tampilan /layar.`,
       });
     } catch (err) {
       setFeedback({
@@ -556,7 +671,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setLogoUrlInput('');
       setFeedback({
         type: 'success',
-        text: `File logo "${file.name}" siap disimpan (tidak mengubah gambar preview link WA).`,
+        text: `File logo "${file.name}" siap disimpan ke Google Drive (tidak mengubah gambar preview link WA).`,
       });
     } catch (err) {
       setFeedback({
@@ -576,7 +691,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setOgImageUrlInput('');
       setFeedback({
         type: 'success',
-        text: `File preview link WA "${file.name}" siap disimpan dengan ukuran rasio asli (terpisah dari Logo).`,
+        text: `File preview link WA "${file.name}" siap disimpan ke Google Drive dengan rasio asli.`,
       });
     } catch (err) {
       setFeedback({
@@ -614,7 +729,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           type: 'success',
           text:
             res.message ||
-            'Logo, Favicon, dan Gambar Preview Link WhatsApp berhasil diperbarui secara terpisah.',
+            'Logo, Favicon, dan Gambar Preview Link WhatsApp berhasil diperbarui.',
         });
       }
     } catch (err) {
@@ -721,6 +836,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       : `https://${layarLinkText.trim()}`
     : publicPageUrl;
   const previewLayarRecap = dashboard.rekap_sesi.find((s) => s.nama === layarSesi);
+  const previewLayarDepts =
+    dashboard.rekap_departemen_per_sesi?.[layarSesi] || dashboard.rekap_departemen || [];
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -746,12 +863,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleDownloadCodeGs}
+              onClick={() => void handleCopyCodeGs()}
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
-              title="Unduh file backend Code.gs terbaru untuk Google Apps Script"
+              title="Salin seluruh kode Code.gs terbaru ke clipboard"
             >
-              <FileCode2 className="w-4 h-4 shrink-0" />
-              <span>Download Code.gs</span>
+              {copiedCodeGs ? (
+                <>
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>Code.gs Disalin!</span>
+                </>
+              ) : (
+                <>
+                  <FileCode2 className="w-4 h-4 shrink-0" />
+                  <span>Salin Code.gs</span>
+                </>
+              )}
             </button>
 
             <button
@@ -790,15 +916,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
       {/* Main Content Admin */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 pb-10 sm:px-6 space-y-5">
-        {/* Navigasi 5 Tab */}
-        <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 p-1.5 rounded-2xl bento-card">
+        {/* Navigasi 6 Tab */}
+        <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 p-1.5 rounded-2xl bento-card">
           <button
             type="button"
             onClick={() => {
               setActiveTab('results');
               setFeedback(null);
             }}
-            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeTab === 'results'
                 ? 'bg-[#0F7B8E] text-white shadow-sm'
                 : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
@@ -814,7 +940,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               setActiveTab('session');
               setFeedback(null);
             }}
-            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeTab === 'session'
                 ? 'bg-[#0F7B8E] text-white shadow-sm'
                 : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
@@ -827,10 +953,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <button
             type="button"
             onClick={() => {
+              setActiveTab('departments');
+              setFeedback(null);
+            }}
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'departments'
+                ? 'bg-[#0F7B8E] text-white shadow-sm'
+                : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
+            }`}
+          >
+            <Building2 className="w-4 h-4 shrink-0" />
+            <span>Departemen</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setActiveTab('layar');
               setFeedback(null);
             }}
-            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeTab === 'layar'
                 ? 'bg-[#0F7B8E] text-white shadow-sm'
                 : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
@@ -846,14 +988,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               setActiveTab('device');
               setFeedback(null);
             }}
-            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeTab === 'device'
                 ? 'bg-[#0F7B8E] text-white shadow-sm'
                 : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
             }`}
           >
             <RotateCcw className="w-4 h-4 shrink-0" />
-            <span>Reset Perangkat</span>
+            <span>Reset HP</span>
           </button>
 
           <button
@@ -862,14 +1004,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               setActiveTab('branding');
               setFeedback(null);
             }}
-            className={`col-span-2 sm:col-span-1 min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
               activeTab === 'branding'
                 ? 'bg-[#0F7B8E] text-white shadow-sm'
                 : 'text-[#4C6B76] hover:bg-[#F2F9FB] hover:text-[#0F2C35]'
             }`}
           >
             <Palette className="w-4 h-4 shrink-0" />
-            <span>Logo & Preview WA</span>
+            <span>Logo & WA</span>
           </button>
         </nav>
 
@@ -892,7 +1034,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         ) : null}
 
         {/* ============================================================
-            TAB 1: HASIL PRESENSI PER SESI
+            TAB 1: HASIL PRESENSI PER SESI & PER DEPARTEMEN
            ============================================================ */}
         {activeTab === 'results' ? (
           <div className="space-y-5">
@@ -936,10 +1078,68 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </div>
 
-            {/* Filter Sesi, Pencarian & Export CSV */}
+            {/* Rekap Singkat Kehadiran Per Departemen */}
+            {activeFilterDeptSummary.length > 0 ? (
+              <section className="bento-card rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F7B8E] flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Rekap Kehadiran Berdasarkan Departemen</span>
+                  </h3>
+                  {filterDept !== 'ALL' ? (
+                    <button
+                      type="button"
+                      onClick={() => setFilterDept('ALL')}
+                      className="text-[11px] font-bold text-[#F97316] hover:underline cursor-pointer"
+                    >
+                      Tampilkan Semua Departemen
+                    </button>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {activeFilterDeptSummary.map((dept) => {
+                    const isSelected = filterDept === dept.departemen;
+                    return (
+                      <button
+                        key={dept.departemen}
+                        type="button"
+                        onClick={() =>
+                          setFilterDept(isSelected ? 'ALL' : dept.departemen)
+                        }
+                        className={`rounded-xl p-3 text-left border transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#0F7B8E] border-[#0F7B8E] text-white'
+                            : 'bg-[#F7FBFC] hover:bg-[#EDF7FA] border-[#DCEBF0] text-[#0F2C35]'
+                        }`}
+                      >
+                        <p
+                          className={`text-[11px] font-extrabold tracking-wide truncate ${
+                            isSelected ? 'text-white/90' : 'text-[#0F7B8E]'
+                          }`}
+                        >
+                          {dept.singkatan}
+                        </p>
+                        <p className="tabular-nums text-lg font-black mt-0.5 leading-none">
+                          {dept.hadir}
+                        </p>
+                        <p
+                          className={`text-[10px] truncate mt-1 ${
+                            isSelected ? 'text-white/80' : 'text-[#567682]'
+                          }`}
+                        >
+                          {dept.departemen}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Filter Sesi, Departemen, Pencarian & Export CSV */}
             <section className="bento-card-elevated rounded-2xl p-5 space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 flex-1">
                   <select
                     aria-label="Filter Sesi Presensi"
                     value={filterSesi}
@@ -951,6 +1151,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <option key={sesi} value={sesi}>
                         {sesi}
                         {sesi === config.sesi_aktif ? ' (Aktif)' : ''}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter Departemen"
+                    value={filterDept}
+                    onChange={(e) => setFilterDept(e.target.value)}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Semua Departemen</option>
+                    {config.daftar_departemen.map((dept) => (
+                      <option key={dept.nama} value={dept.nama}>
+                        {dept.singkatan} — {dept.nama}
                       </option>
                     ))}
                   </select>
@@ -1019,7 +1233,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     Belum ada catatan kehadiran untuk filter ini
                   </p>
                   <p className="text-xs text-[#567682]">
-                    Pilih sesi lain atau tunggu peserta mengisi daftar hadir.
+                    Pilih sesi/departemen lain atau tunggu peserta mengisi daftar hadir.
                   </p>
                 </div>
               ) : (
@@ -1093,7 +1307,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
            ============================================================ */}
         {activeTab === 'session' ? (
           <div className="space-y-6">
-            {/* Kartu 1: Aktifkan Sesi & Timer */}
             <form
               onSubmit={(e) => void handleActivateSession(e)}
               className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
@@ -1194,7 +1407,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </button>
             </form>
 
-            {/* Kartu 2: Kelola Daftar Sesi & Durasi (Tambah / Edit / Hapus) */}
+            {/* Kelola Daftar Sesi & Durasi (Tambah / Edit / Hapus) */}
             <form
               onSubmit={(e) => void handleSaveSessionsList(e)}
               className="bento-card rounded-2xl p-5 sm:p-6 space-y-4"
@@ -1305,7 +1518,99 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         ) : null}
 
         {/* ============================================================
-            TAB 3: PENGATURAN LAYAR FULLSCREEN (/layar)
+            TAB 3: KELOLA DAFTAR DEPARTEMEN & SINGKATAN UNTUK /LAYAR
+           ============================================================ */}
+        {activeTab === 'departments' ? (
+          <form
+            onSubmit={(e) => void handleSaveDepartments(e)}
+            className="bento-card-elevated rounded-2xl p-5 sm:p-6 max-w-4xl space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-[#0F2C35]">
+                  Kelola Daftar Departemen & Singkatan Layar
+                </h2>
+                <p className="text-xs text-[#567682] leading-relaxed">
+                  Nama Departemen akan tampil di pilihan registrasi awal peserta, sedangkan{' '}
+                  <strong className="text-[#0F2C35]">Singkatan Departemen</strong> ditampilkan ringkas di sisi kanan layar proyektor <strong className="text-[#0F7B8E]">/layar</strong>.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddDepartmentRow}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F4FAFC] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-[#0F7B8E] text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer transition"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Tambah Departemen</span>
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {editableDepartments.map((dept, index) => (
+                <div
+                  key={`dept-row-${index}`}
+                  className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+                >
+                  <div className="md:col-span-7 space-y-1">
+                    <label className="block text-[11px] font-bold text-[#567682]">
+                      Nama Departemen #{index + 1}
+                    </label>
+                    <input
+                      type="text"
+                      value={dept.nama}
+                      onChange={(e) => handleUpdateDepartment(index, 'nama', e.target.value)}
+                      placeholder="Contoh: Departemen Dakwah & Kaderisasi"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="block text-[11px] font-bold text-[#567682]">
+                      Singkatan (Tampil di /layar)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={14}
+                      value={dept.singkatan}
+                      onChange={(e) => handleUpdateDepartment(index, 'singkatan', e.target.value)}
+                      placeholder="Contoh: DAKWAH"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0F7B8E] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="md:col-span-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveDepartmentRow(index)}
+                      disabled={editableDepartments.length <= 1}
+                      title="Hapus Departemen"
+                      className="min-h-[42px] min-w-[42px] rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-600 flex items-center justify-center cursor-pointer transition disabled:opacity-40"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="submit"
+              disabled={departmentsSaving}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
+            >
+              {departmentsSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Save className="w-4 h-4 shrink-0" />
+              )}
+              <span>Simpan Daftar Departemen</span>
+            </button>
+          </form>
+        ) : null}
+
+        {/* ============================================================
+            TAB 4: PENGATURAN LAYAR FULLSCREEN (/layar) 16:9 LANDSCAPE
            ============================================================ */}
         {activeTab === 'layar' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -1315,14 +1620,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             >
               <div className="space-y-1">
                 <h2 className="text-base font-extrabold text-[#0F2C35]">
-                  Pengaturan Tampilan Layar Proyektor (/layar)
+                  Pengaturan Tampilan Layar 16:9 (/layar)
                 </h2>
                 <p className="text-xs text-[#567682] leading-relaxed">
-                  Halaman khusus <strong className="text-[#0F2C35]">/layar</strong> otomatis masuk mode fullscreen berlatar bersih putih agar jelas terbaca banyak peserta di layar kecil.
+                  Tampilan <strong className="text-[#0F2C35]">/layar</strong> menggunakan format penuh 16:9 landscape: Barcode & Alamat Link di sebelah kiri, angka total besar + rekap singkatan departemen di sebelah kanan.
                 </p>
               </div>
 
-              {/* Pilih Pleno yang Ditampilkan Jumlah Pesertanya di /layar */}
               <div className="space-y-2">
                 <label htmlFor="admin-layar-sesi" className="block text-xs font-bold text-[#0F2C35]">
                   Pleno / Sesi yang Ditampilkan di /layar
@@ -1340,12 +1644,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-[#567682]">
-                  Jumlah peserta hadir di /layar akan otomatis mengikuti pleno yang dipilih di sini.
-                </p>
               </div>
 
-              {/* Alamat Link yang Ditampilkan di Bawah Barcode */}
               <div className="space-y-2">
                 <label htmlFor="admin-layar-link" className="block text-xs font-bold text-[#0F2C35]">
                   Alamat Link Presensi (Ditampilkan Besar di /layar)
@@ -1355,22 +1655,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   type="text"
                   value={layarLinkText}
                   onChange={(e) => setLayarLinkText(e.target.value)}
-                  placeholder="Contoh: musda.wahdahmakassar.or.id atau s.id/presensi-musda5"
+                  placeholder="Contoh: musda-dpd-mks.wadahdigital.my.id"
                   className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
                 />
-                <p className="text-[11px] text-[#567682]">
-                  Jika dikosongkan, otomatis menampilkan alamat domain halaman presensi utama saat ini.
-                </p>
               </div>
 
-              {/* Upload / Link Gambar Barcode */}
               <div className="space-y-3 pt-4 border-t border-[#E3EFF3]">
                 <div>
                   <h3 className="text-sm font-extrabold text-[#0F2C35]">
-                    Gambar Barcode / QR Code
+                    Gambar Barcode / QR Code (Disimpan di Google Drive)
                   </h3>
                   <p className="text-xs text-[#567682]">
-                    Anda bisa mengunggah gambar barcode sendiri, atau biarkan kosong untuk menggunakan QR Code otomatis dari alamat link di atas.
+                    Unggah file gambar barcode sendiri atau biarkan kosong untuk QR otomatis dari alamat link di atas.
                   </p>
                 </div>
 
@@ -1439,71 +1735,85 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </form>
 
-            {/* Preview Mini /layar & Salin URL Khusus */}
+            {/* Preview Mini 16:9 Landscape /layar & Salin URL Khusus */}
             <div className="lg:col-span-5 bento-card rounded-2xl p-5 space-y-4">
               <div className="space-y-1">
                 <h3 className="text-sm font-extrabold text-[#0F2C35]">
-                  Pratinjau Layar Bersih (/layar)
+                  Pratinjau 16:9 Landscape (/layar)
                 </h3>
                 <p className="text-xs text-[#567682]">
-                  Tampilan otomatis fullscreen saat dibuka, bisa ditutup via tombol pojok kanan bawah atau tombol Esc.
+                  QR Code di kiri, total besar & singkatan departemen kecil di kanan.
                 </p>
               </div>
 
-              {/* Simulasi Layar Putih Bersih */}
-              <div className="rounded-2xl bg-white border-2 border-[#D4E7EE] overflow-hidden shadow-sm">
-                <div className="h-1.5 bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316]" />
-                <div className="p-4 space-y-3 text-center">
-                  <div className="flex items-center justify-center gap-2.5">
-                    <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="sm" />
-                    <div className="text-left min-w-0">
-                      <p className="text-[9px] font-bold uppercase text-[#0F7B8E] truncate">
-                        {EVENT_META.organization}
-                      </p>
-                      <p className="text-xs font-black text-[#0F2C35] truncate">
+              <div className="aspect-video w-full rounded-2xl bg-white border-2 border-[#D4E7EE] overflow-hidden shadow-sm flex flex-col">
+                <div className="h-1 bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] shrink-0" />
+                <div className="flex-1 p-3 flex flex-col justify-between gap-2 min-h-0">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#E2EEF2]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="sm" />
+                      <p className="text-[10px] font-black text-[#0F2C35] truncate">
                         {config.nama_kegiatan}
                       </p>
                     </div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#FFF7ED] border border-[#FDBA74] px-3 py-2">
-                    <p className="text-[11px] font-extrabold text-[#0F2C35] leading-snug">
+                    <span className="text-[9px] font-extrabold text-[#EA580C] bg-[#FFF7ED] border border-[#FDBA74] px-2 py-0.5 rounded-md truncate max-w-[45%]">
                       {layarSesi}
-                    </p>
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 items-center pt-1">
-                    <div className="flex flex-col items-center gap-1.5">
-                      <div className="p-2 rounded-xl border-2 border-[#0F7B8E] bg-white inline-flex">
+                  <div className="flex-1 grid grid-cols-12 gap-2.5 items-center min-h-0">
+                    <div className="col-span-5 flex flex-col items-center gap-1">
+                      <div className="p-1.5 rounded-xl border-2 border-[#0F7B8E] bg-white inline-flex">
                         {resolvedLayarBarcode ? (
                           <img
                             src={resolvedLayarBarcode}
                             alt="Preview Barcode"
-                            className="w-24 h-24 object-contain"
+                            className="w-20 h-20 object-contain"
                           />
                         ) : (
-                          <QRCodeSVG value={previewLayarQrValue} size={96} />
+                          <QRCodeSVG value={previewLayarQrValue} size={78} />
                         )}
                       </div>
-                      <p className="text-[10px] font-black text-[#0F7B8E] break-all leading-tight">
+                      <p className="text-[8px] font-black text-[#0F7B8E] text-center break-all leading-tight">
                         {previewLayarLink}
                       </p>
                     </div>
 
-                    <div className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3 space-y-1">
-                      <p className="text-[9px] font-bold uppercase text-[#0F7B8E]">Peserta Hadir</p>
-                      <p className="tabular-nums text-3xl font-black text-[#0F2C35] leading-none">
-                        {previewLayarRecap ? previewLayarRecap.hadir_valid : 0}
-                      </p>
-                      <p className="tabular-nums text-[10px] font-bold text-[#567682]">
-                        / {dashboard.total_terdaftar} ({previewLayarRecap ? previewLayarRecap.persentase.toFixed(0) : 0}%)
-                      </p>
+                    <div className="col-span-7 flex flex-col justify-between gap-1.5 h-full">
+                      <div className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-2.5 flex-1 flex flex-col justify-center">
+                        <p className="text-[8px] font-extrabold uppercase text-[#0F7B8E]">
+                          TOTAL PESERTA HADIR
+                        </p>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="tabular-nums text-3xl font-black text-[#0F2C35] leading-none">
+                            {previewLayarRecap ? previewLayarRecap.hadir_valid : 0}
+                          </span>
+                          <span className="tabular-nums text-[10px] font-bold text-[#567682]">
+                            / {dashboard.total_terdaftar}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1">
+                        {previewLayarDepts.slice(0, 6).map((d) => (
+                          <div
+                            key={d.departemen}
+                            className="rounded-md bg-[#F7FBFC] border border-[#E2EEF2] px-1.5 py-1 flex items-center justify-between gap-1"
+                          >
+                            <span className="text-[7px] font-extrabold text-[#0F7B8E] truncate">
+                              {d.singkatan}
+                            </span>
+                            <span className="tabular-nums text-[9px] font-black text-[#0F2C35]">
+                              {d.hadir}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Link Khusus /layar */}
               <div className="space-y-2">
                 <p className="text-[11px] font-bold text-[#0F2C35]">Alamat Link Khusus Layar:</p>
                 <div className="flex items-center gap-2">
@@ -1537,7 +1847,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         ) : null}
 
         {/* ============================================================
-            TAB 4: RESET PERANGKAT PESERTA
+            TAB 5: RESET PERANGKAT PESERTA
            ============================================================ */}
         {activeTab === 'device' ? (
           <div className="max-w-2xl space-y-5">
@@ -1604,7 +1914,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         ) : null}
 
         {/* ============================================================
-            TAB 5: LOGO (TERPISAH) & PREVIEW LINK WHATSAPP (UKURAN ASLI)
+            TAB 6: LOGO (TERPISAH) & PREVIEW LINK WHATSAPP (UKURAN ASLI)
            ============================================================ */}
         {activeTab === 'branding' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -1612,7 +1922,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               onSubmit={(e) => void handleSaveBranding(e)}
               className="lg:col-span-7 bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-6"
             >
-              {/* Nama Kegiatan */}
               <div className="space-y-2">
                 <label
                   htmlFor="admin-nama-kegiatan"
@@ -1636,7 +1945,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     1. File Logo Kegiatan (Header & Favicon)
                   </h3>
                   <p className="text-xs text-[#567682]">
-                    File ini khusus untuk logo di bagian atas halaman, bukti hadir, layar proyektor, dan ikon tab browser.
+                    File yang diunggah otomatis tersimpan di folder Google Drive panitia.
                   </p>
                 </div>
 
@@ -1693,7 +2002,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     2. File Gambar Preview Link WhatsApp (Terpisah dari Logo)
                   </h3>
                   <p className="text-xs text-[#567682]">
-                    File ini khusus untuk thumbnail saat link dibagikan di WhatsApp. Ditampilkan mengikuti proporsi ukuran asli gambar.
+                    File ini khusus untuk thumbnail saat link dibagikan di WhatsApp. Ditampilkan mengikuti rasio ukuran asli gambar dan disimpan di folder Google Drive panitia.
                   </p>
                 </div>
 

@@ -37,8 +37,12 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Ensure .nojekyll exists in dist
-        run: touch dist/.nojekyll
+      - name: Ensure .nojekyll and CNAME exist in dist
+        run: |
+          touch dist/.nojekyll
+          if [ -f public/CNAME ]; then
+            cp public/CNAME dist/CNAME
+          fi
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

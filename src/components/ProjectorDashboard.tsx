@@ -51,6 +51,15 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     dashboard.persentase_sesi_aktif,
   ]);
 
+  // Rekap kehadiran per departemen (singkatan) khusus untuk pleno yang dipilih di /layar
+  const displayedDeptRecaps = useMemo(() => {
+    const perSesi = dashboard.rekap_departemen_per_sesi?.[displayedSesiName];
+    if (Array.isArray(perSesi) && perSesi.length > 0) {
+      return perSesi;
+    }
+    return dashboard.rekap_departemen || [];
+  }, [dashboard.rekap_departemen_per_sesi, dashboard.rekap_departemen, displayedSesiName]);
+
   const isDisplayedSessionActive = displayedSesiName === config.sesi_aktif;
 
   // Hitung sisa waktu sesi aktif
@@ -102,7 +111,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
         setFullscreenBlocked(false);
       }
     } catch {
-      // Browser memblokir auto-fullscreen tanpa interaksi klik; sediakan klik satu kali
       setFullscreenBlocked(true);
     }
   }, []);
@@ -146,8 +154,6 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleCloseLayar]);
 
-  // Jika browser memblokir auto-fullscreen saat URL /layar dibuka langsung,
-  // klik pertama di mana saja (kecuali tombol close) langsung masuk fullscreen.
   const handleBackgroundClick = () => {
     if (fullscreenBlocked && !isFullscreen) {
       void requestEnterFullscreen();
@@ -156,7 +162,7 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
 
   // URL default halaman presensi publik (bersih tanpa /layar & /admin)
   const defaultPublicUrl = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://wahdahmakassar.or.id/';
+    if (typeof window === 'undefined') return 'https://musda-dpd-mks.wadahdigital.my.id/';
     const u = new URL(window.location.href);
     u.pathname = u.pathname.replace(/\/(admin|layar)\/?$/i, '/');
     u.searchParams.delete('mode');
@@ -165,14 +171,12 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     return u.toString();
   }, []);
 
-  // Alamat link yang ditampilkan di bawah barcode (dari pengaturan admin atau default)
   const displayedLinkText = useMemo(() => {
     const custom = (config.layar_link_text || '').trim();
     if (custom) return custom;
     return defaultPublicUrl.replace(/^https?:\/\//i, '').replace(/\/$/, '');
   }, [config.layar_link_text, defaultPublicUrl]);
 
-  // Target URL untuk QR Code otomatis
   const qrTargetUrl = useMemo(() => {
     const custom = (config.layar_link_text || '').trim();
     if (!custom) return defaultPublicUrl;
@@ -180,51 +184,61 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     return `https://${custom}`;
   }, [config.layar_link_text, defaultPublicUrl]);
 
-  // Custom barcode gambar dari admin (jika ada)
   const customBarcodeSrc = useMemo(() => {
     const raw = (config.layar_barcode_url || '').trim();
     if (!raw) return '';
     return resolvePublicAsset(raw);
   }, [config.layar_barcode_url]);
 
-  const remainingToRegister = Math.max(
-    0,
-    displayedRecap.total_terdaftar - displayedRecap.hadir_valid
-  );
+  const deptGridColsClass =
+    displayedDeptRecaps.length <= 4
+      ? 'grid-cols-2'
+      : displayedDeptRecaps.length <= 6
+        ? 'grid-cols-3'
+        : 'grid-cols-4';
 
   return (
     <div
       onClick={handleBackgroundClick}
-      className="fixed inset-0 z-50 bg-white text-[#0F2C35] flex flex-col justify-between overflow-y-auto select-none"
+      className="fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-white text-[#0F2C35] flex flex-col select-none"
     >
-      {/* Garis Aksen Atas Tipis Identitas Wahdah & Musda V */}
+      {/* Garis Aksen Tipis Identitas Wahdah */}
       <div className="h-2 w-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] shrink-0" />
 
-      {/* Kontainer Utama Bersih & Fokus */}
-      <div className="flex-1 w-full max-w-6xl mx-auto px-5 py-5 sm:px-8 sm:py-6 lg:px-10 lg:py-7 flex flex-col justify-between gap-5">
-        {/* 1. HEADER: LOGO WAHDAH + NAMA KEGIATAN + NAMA PLENO */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b-2 border-[#E2EEF2]">
-          <div className="flex items-center gap-4 min-w-0">
-            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="lg" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-xs sm:text-sm font-extrabold tracking-[0.14em] uppercase text-[#0F7B8E] truncate">
+      {/* Kontainer Full-Screen 16:9 Landscape (Tanpa Scroll, Selalu Kiri-Kanan) */}
+      <div className="flex-1 w-full h-full px-[3vw] py-[2.4vh] flex flex-col gap-[2vh] min-h-0">
+        {/* 1. BARIS HEADER LANDSCAPE: LOGO + NAMA KEGIATAN + NAMA PLENO + WAKTU */}
+        <header className="flex items-center justify-between gap-[2vw] pb-[1.8vh] border-b-2 border-[#E2EEF2] shrink-0">
+          <div className="flex items-center gap-[1.4vw] min-w-0">
+            <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
+            <div className="min-w-0">
+              <p className="text-[clamp(0.65rem,1.25vh,0.85rem)] font-extrabold tracking-[0.14em] uppercase text-[#0F7B8E] truncate">
                 {EVENT_META.organization}
               </p>
-              <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-[#0F2C35] leading-tight">
+              <h1 className="text-[clamp(1.05rem,2.6vh,1.75rem)] font-black tracking-tight text-[#0F2C35] leading-tight truncate">
                 {config.nama_kegiatan}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-[1.4vw] shrink-0 max-w-[48%]">
+            <div className="rounded-xl bg-[#FFF7ED] border-2 border-[#FDBA74] px-[1.4vw] py-[1vh] text-right min-w-0">
+              <p className="text-[clamp(0.55rem,1.1vh,0.72rem)] font-extrabold uppercase tracking-[0.14em] text-[#EA580C]">
+                SESI / PLENO
+              </p>
+              <p className="text-[clamp(0.8rem,1.8vh,1.2rem)] font-black text-[#0F2C35] leading-snug line-clamp-2">
+                {displayedRecap.nama}
+              </p>
+            </div>
+
             {isDisplayedSessionActive ? (
-              <div className="px-4 py-2 rounded-xl bg-[#F4FAFC] border-2 border-[#D4E7EE] text-right">
-                <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-[#567682] flex items-center justify-end gap-1.5">
+              <div className="rounded-xl bg-[#F4FAFC] border-2 border-[#D4E7EE] px-[1.2vw] py-[1vh] text-right shrink-0">
+                <p className="text-[clamp(0.55rem,1.1vh,0.72rem)] font-bold uppercase tracking-wider text-[#567682] flex items-center justify-end gap-1">
                   <Clock className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
-                  <span>{countdown.isExpired ? 'Waktu Selesai' : 'Sisa Waktu'}</span>
+                  <span>{countdown.isExpired ? 'Selesai' : 'Sisa Waktu'}</span>
                 </p>
                 <p
-                  className={`tabular-nums text-xl sm:text-2xl lg:text-3xl font-black leading-none mt-1 ${
+                  className={`tabular-nums text-[clamp(1.1rem,2.6vh,1.8rem)] font-black leading-none mt-1 ${
                     countdown.isCritical
                       ? 'text-red-600'
                       : countdown.isWarning
@@ -239,96 +253,97 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
           </div>
         </header>
 
-        {/* PITA NAMA PLENO YANG DITAMPILKAN */}
-        <div className="rounded-2xl bg-[#FFF7ED] border-2 border-[#FDBA74] px-5 py-3.5 sm:px-6 sm:py-4 text-center">
-          <p className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.18em] text-[#EA580C]">
-            DAFTAR HADIR SESI / PLENO
-          </p>
-          <h2 className="text-lg sm:text-2xl lg:text-3xl font-black text-[#0F2C35] leading-snug mt-1">
-            {displayedRecap.nama}
-          </h2>
-          {displayedRecap.waktu ? (
-            <p className="text-xs sm:text-sm font-bold text-[#0F7B8E] mt-1 tabular-nums">
-              Jadwal Rundown: {displayedRecap.waktu} WITA
-            </p>
-          ) : null}
-        </div>
-
-        {/* 2. AREA FOKUS UTAMA: BARCODE + ALAMAT LINK & JUMLAH PESERTA */}
-        <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center py-1">
-          {/* KOLOM KIRI: BARCODE / QR BESAR + ALAMAT LINK */}
-          <section className="lg:col-span-7 flex flex-col items-center justify-center text-center gap-4">
-            <div className="bg-white p-4 sm:p-5 rounded-3xl border-[3px] border-[#0F7B8E] shadow-sm inline-flex items-center justify-center">
+        {/* 2. BODY UTAMA 16:9 LANDSCAPE: KIRI = QR & LINK | KANAN = ANGKA TOTAL BESAR + REKAP SINGKATAN DEPARTEMEN */}
+        <main className="flex-1 grid grid-cols-12 gap-[2.8vw] items-stretch min-h-0">
+          {/* KIRI (5 KOLOM): BARCODE / QR CODE BESAR + ALAMAT LINK */}
+          <section className="col-span-5 flex flex-col items-center justify-center text-center gap-[2.2vh] min-h-0">
+            <div className="bg-white p-[1.8vh] rounded-3xl border-[3px] border-[#0F7B8E] shadow-sm inline-flex items-center justify-center">
               {customBarcodeSrc ? (
                 <img
                   src={customBarcodeSrc}
                   alt="Barcode Daftar Hadir"
                   referrerPolicy="no-referrer"
-                  className="w-56 h-56 sm:w-72 sm:h-72 lg:w-80 lg:h-80 object-contain"
+                  className="w-[min(46vh,29vw)] h-[min(46vh,29vw)] object-contain"
                 />
               ) : (
                 <QRCodeSVG
                   value={qrTargetUrl}
-                  size={300}
+                  size={360}
                   level="M"
                   bgColor="#FFFFFF"
                   fgColor="#0F2C35"
-                  className="w-56 h-56 sm:w-72 sm:h-72 lg:w-80 lg:h-80"
+                  className="w-[min(46vh,29vw)] h-[min(46vh,29vw)]"
                 />
               )}
             </div>
 
-            <div className="w-full max-w-xl space-y-1.5">
-              <p className="text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] text-[#567682]">
-                SCAN BARCODE ATAU BUKA ALAMAT LINK
+            <div className="w-full space-y-[0.8vh]">
+              <p className="text-[clamp(0.65rem,1.3vh,0.85rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
+                SCAN BARCODE ATAU BUKA LINK
               </p>
-              <div className="rounded-2xl bg-[#F2FAFC] border-2 border-[#0F7B8E]/35 px-5 py-3.5">
-                <p className="text-xl sm:text-2xl lg:text-3xl font-black text-[#0F7B8E] tracking-tight break-all leading-snug">
+              <div className="rounded-2xl bg-[#F2FAFC] border-2 border-[#0F7B8E]/40 px-[1.4vw] py-[1.4vh]">
+                <p className="text-[clamp(1rem,2.4vw,2rem)] font-black text-[#0F7B8E] tracking-tight break-all leading-tight">
                   {displayedLinkText}
                 </p>
               </div>
             </div>
           </section>
 
-          {/* KOLOM KANAN: JUMLAH PESERTA HADIR PLENO TERPILIH */}
-          <section className="lg:col-span-5 flex flex-col justify-center">
-            <div className="rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] p-6 sm:p-7 lg:p-8 text-center space-y-5">
-              <div className="inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] text-[#0F7B8E]">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-live-dot" />
-                <Users className="w-4 h-4 shrink-0" />
-                <span>JUMLAH PESERTA HADIR</span>
+          {/* KANAN (7 KOLOM): ANGKA TOTAL BESAR DI ATAS + REKAP SINGKATAN DEPARTEMEN KECIL DI BAWAH */}
+          <section className="col-span-7 flex flex-col justify-between gap-[2vh] min-h-0">
+            {/* Kartu Utama Total Hadir (Angka Sangat Besar) */}
+            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2.4vw] py-[2.4vh] flex flex-col justify-center gap-[1.8vh] min-h-0">
+              <div className="flex items-center justify-between gap-4">
+                <div className="inline-flex items-center gap-2 text-[clamp(0.75rem,1.6vh,1.05rem)] font-extrabold uppercase tracking-[0.14em] text-[#0F7B8E]">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-live-dot" />
+                  <Users className="w-5 h-5 shrink-0" />
+                  <span>TOTAL PESERTA HADIR</span>
+                </div>
+                <span className="tabular-nums text-[clamp(1.1rem,2.6vh,1.8rem)] font-black text-emerald-700">
+                  {displayedRecap.persentase.toFixed(1)}%
+                </span>
               </div>
 
-              <div className="space-y-1">
-                <p className="tabular-nums text-7xl sm:text-8xl lg:text-[96px] font-black leading-none tracking-tight text-[#0F2C35]">
+              <div className="flex items-baseline gap-[1.2vw] flex-wrap">
+                <span className="tabular-nums text-[clamp(4.2rem,14vh,8.8rem)] font-black leading-[0.9] tracking-tight text-[#0F2C35]">
                   {displayedRecap.hadir_valid}
-                </p>
-                <p className="tabular-nums text-lg sm:text-xl font-extrabold text-[#567682]">
-                  dari <span className="text-[#0F2C35]">{displayedRecap.total_terdaftar}</span>{' '}
-                  Peserta Terdaftar
-                </p>
+                </span>
+                <span className="tabular-nums text-[clamp(1.1rem,2.6vh,1.85rem)] font-extrabold text-[#567682]">
+                  / {displayedRecap.total_terdaftar} Peserta
+                </span>
               </div>
 
-              {/* Persentase & Progress Bar Jelas */}
-              <div className="space-y-2.5 pt-2 border-t border-[#DCEBF0]">
-                <div className="flex items-center justify-between text-sm sm:text-base font-extrabold">
-                  <span className="text-[#4C6B76]">Persentase Kehadiran</span>
-                  <span className="tabular-nums text-emerald-700 text-xl sm:text-2xl">
-                    {displayedRecap.persentase.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="w-full h-4 rounded-full bg-[#E1EEF2] overflow-hidden p-0.5">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] transition-all duration-700"
-                    style={{ width: `${Math.min(100, displayedRecap.persentase)}%` }}
-                  />
-                </div>
-                <p className="text-xs sm:text-sm font-semibold text-[#567682] tabular-nums">
-                  Belum mengisi daftar hadir:{' '}
-                  <strong className="text-[#0F2C35]">{remainingToRegister}</strong> peserta
-                </p>
+              <div className="w-full h-[1.8vh] min-h-[12px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] transition-all duration-700"
+                  style={{ width: `${Math.min(100, displayedRecap.persentase)}%` }}
+                />
               </div>
             </div>
+
+            {/* Rekap Per Departemen (Singkatan Saja, Ukuran Kecil & Rapi) */}
+            {displayedDeptRecaps.length > 0 ? (
+              <div className="rounded-2xl bg-white border-2 border-[#E2EEF2] px-[1.6vw] py-[1.6vh] space-y-[1.2vh] shrink-0">
+                <p className="text-[clamp(0.6rem,1.2vh,0.78rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
+                  KEHADIRAN PER DEPARTEMEN
+                </p>
+                <div className={`grid ${deptGridColsClass} gap-[0.9vw]`}>
+                  {displayedDeptRecaps.map((dept) => (
+                    <div
+                      key={dept.departemen}
+                      className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] px-[0.9vw] py-[0.9vh] flex items-center justify-between gap-2 min-w-0"
+                    >
+                      <span className="text-[clamp(0.65rem,1.35vh,0.88rem)] font-extrabold text-[#0F7B8E] tracking-wide truncate">
+                        {dept.singkatan}
+                      </span>
+                      <span className="tabular-nums text-[clamp(0.95rem,2.1vh,1.35rem)] font-black text-[#0F2C35] shrink-0">
+                        {dept.hadir}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </section>
         </main>
       </div>
@@ -341,10 +356,10 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
             e.stopPropagation();
             void requestEnterFullscreen();
           }}
-          className="fixed bottom-4 left-4 z-50 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-bold shadow-lg flex items-center gap-2 cursor-pointer transition"
+          className="fixed bottom-3 left-3 z-50 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-bold shadow-lg flex items-center gap-1.5 cursor-pointer transition"
         >
-          <Maximize2 className="w-4 h-4 shrink-0" />
-          <span>Klik untuk Layar Penuh</span>
+          <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+          <span>Klik Layar Penuh</span>
         </button>
       ) : null}
 
@@ -357,9 +372,9 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
         }}
         title="Tutup Layar (Esc)"
         aria-label="Tutup Layar"
-        className="fixed bottom-4 right-4 z-50 min-h-[42px] px-3.5 py-2 rounded-xl bg-white/95 hover:bg-red-50 border border-[#CBE0E7] hover:border-red-300 text-[#4C6B76] hover:text-red-700 text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer transition opacity-80 hover:opacity-100"
+        className="fixed bottom-3 right-3 z-50 min-h-[36px] px-3 py-1.5 rounded-xl bg-white/95 hover:bg-red-50 border border-[#CBE0E7] hover:border-red-300 text-[#4C6B76] hover:text-red-700 text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer transition opacity-75 hover:opacity-100"
       >
-        <X className="w-4 h-4 shrink-0" />
+        <X className="w-3.5 h-3.5 shrink-0" />
         <span>Tutup (Esc)</span>
       </button>
     </div>

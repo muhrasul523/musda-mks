@@ -10,6 +10,7 @@ import {
   MapPin,
   RefreshCw,
   Search,
+  User,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
   computeCountdown,
   formatDateTimeId,
   formatDistanceId,
+  normalizeWhatsApp,
   reverseGeocodeIndonesia,
 } from '../utils/geo';
 import {
@@ -83,12 +85,14 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     [config.sesi_berakhir_iso, nowMs]
   );
 
-  // State Identitas Peserta & Riwayat Kehadiran Pribadi per Pleno
+  // State Identitas Peserta (Registrasi Awal: WA + Nama Lengkap + Pilih Departemen)
   const [waInput, setWaInput] = useState('');
+  const [namaInput, setNamaInput] = useState('');
+  const [departemenInput, setDepartemenInput] = useState('');
   const [lockedParticipant, setLockedParticipant] = useState<Participant | null>(null);
   const [verifiedParticipant, setVerifiedParticipant] = useState<Participant | null>(null);
   const [checkingWa, setCheckingWa] = useState(false);
-  const [waError, setWaError] = useState<string | null>(null);
+  const [waNotice, setWaNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [personalHistory, setPersonalHistory] = useState<ParticipantSessionRecord[]>([]);
 
   // State Presensi & Bukti Hadir
@@ -96,7 +100,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isDuplicateReceipt, setIsDuplicateReceipt] = useState(false);
 
-  // Sinkronkan identitas tersimpan & riwayat kehadiran pribadi dari penyimpanan HP + backend
+  // Sinkronkan identitas tersimpan & riwayat kehadiran pribadi dari HP + backend
   useEffect(() => {
     const saved = getSavedParticipant();
     const localReceipts = getAllSavedReceipts();
@@ -105,8 +109,9 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       setLockedParticipant(saved);
       setVerifiedParticipant(saved);
       setWaInput(saved.nomor_wa);
+      setNamaInput(saved.nama_lengkap);
+      setDepartemenInput(saved.departemen);
 
-      // Bangun riwayat sementara dari catatan lokal sambil cek pembaruan penuh
       const initialHistory: ParticipantSessionRecord[] = config.daftar_sesi.map((s) => {
         const rec = localReceipts[s] || null;
         return {
@@ -134,11 +139,13 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       setLockedParticipant(null);
       setVerifiedParticipant(null);
       setWaInput('');
+      setNamaInput('');
+      setDepartemenInput('');
       setPersonalHistory([]);
     }
 
     setIsDuplicateReceipt(false);
-    setWaError(null);
+    setWaNotice(null);
     setSubmitError(null);
   }, [config.daftar_sesi, config.sesi_aktif, deviceId, cacheVersion]);
 
@@ -267,16 +274,16 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     }
   };
 
-  // Cek Nomor WA Peserta
+  // Cek Nomor WA (Opsional jika sudah terdaftar sebelumnya -> auto-isi Nama & Departemen)
   const handleCheckWa = async (overrideWa?: string) => {
     const targetWa = (overrideWa ?? waInput).trim();
     if (!targetWa) {
-      setWaError('Silakan masukkan Nomor WhatsApp Anda terlebih dahulu.');
+      setWaNotice({ type: 'error', text: 'Masukkan Nomor WhatsApp Anda terlebih dahulu.' });
       return;
     }
 
     setCheckingWa(true);
-    setWaError(null);
+    setWaNotice(null);
     setSubmitError(null);
     setIsDuplicateReceipt(false);
 
@@ -285,12 +292,24 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       if (!res.ok || !res.peserta) {
         setVerifiedParticipant(null);
         setPersonalHistory([]);
-        setWaError(res.error || 'Nomor WhatsApp belum terdaftar.');
+        if (res.code === 'NOT_FOUND') {
+          setWaNotice({
+            type: 'info',
+            text: 'Nomor WA baru. Silakan isi Nama Lengkap dan pilih Departemen di bawah lalu tekan Konfirmasi Hadir.',
+          });
+        } else {
+          setWaNotice({
+            type: 'error',
+            text: res.error || 'Nomor WhatsApp tidak dapat digunakan.',
+          });
+        }
         return;
       }
 
       setVerifiedParticipant(res.peserta);
       setWaInput(res.peserta.nomor_wa);
+      setNamaInput(res.peserta.nama_lengkap);
+      setDepartemenInput(res.peserta.departemen);
 
       if (res.riwayat_peserta) {
         setPersonalHistory(res.riwayat_peserta);
@@ -306,17 +325,34 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
         setIsDuplicateReceipt(true);
       }
     } catch {
-      setWaError('Kendala koneksi saat memeriksa nomor WhatsApp. Silakan coba lagi.');
+      setWaNotice({
+        type: 'error',
+        text: 'Kendala koneksi saat memeriksa nomor WhatsApp. Silakan coba lagi.',
+      });
     } finally {
       setCheckingWa(false);
     }
   };
 
-  // Kirim Kehadiran (TETAP AKTIF walau di luar area acara)
-  const handleSubmitPresensi = async () => {
+  // Kirim Kehadiran (Registrasi otomatis jika peserta baru: WA + Nama + Departemen)
+  const handleSubmitPresensi = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+
     const activePerson = lockedParticipant || verifiedParticipant;
-    if (!activePerson) {
-      setSubmitError('Silakan masukkan dan cek Nomor WhatsApp Anda terlebih dahulu.');
+    const finalWa = (activePerson?.nomor_wa || waInput).trim();
+    const finalNama = (activePerson?.nama_lengkap || namaInput).trim();
+    const finalDept = (activePerson?.departemen || departemenInput).trim();
+
+    if (normalizeWhatsApp(finalWa).length < 9) {
+      setSubmitError('Masukkan Nomor WhatsApp yang valid (minimal 9 digit).');
+      return;
+    }
+    if (!finalNama) {
+      setSubmitError('Silakan isi Nama Lengkap Anda terlebih dahulu.');
+      return;
+    }
+    if (!finalDept) {
+      setSubmitError('Silakan pilih Departemen Anda terlebih dahulu.');
       return;
     }
 
@@ -334,7 +370,9 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
             : config.radius_meter + 500;
 
       const res = await submitPresensi({
-        wa: activePerson.nomor_wa,
+        wa: finalWa,
+        nama_lengkap: finalNama,
+        departemen: finalDept,
         device_id: deviceId,
         sesi: selectedSesi,
         latitude: lat,
@@ -352,14 +390,22 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
         return;
       }
 
-      const lockedObj: Participant = {
-        ...activePerson,
+      const confirmedParticipant: Participant = res.peserta || {
+        id_peserta: res.bukti_presensi.id_peserta,
+        nama_lengkap: res.bukti_presensi.nama_lengkap,
+        departemen: res.bukti_presensi.departemen,
+        nomor_wa: res.bukti_presensi.nomor_wa,
         device_locked: true,
       };
-      saveParticipantLocal(lockedObj);
+
+      saveParticipantLocal(confirmedParticipant);
       saveReceiptLocal(res.bukti_presensi);
-      setLockedParticipant(lockedObj);
-      setVerifiedParticipant(lockedObj);
+      setLockedParticipant(confirmedParticipant);
+      setVerifiedParticipant(confirmedParticipant);
+      setWaInput(confirmedParticipant.nomor_wa);
+      setNamaInput(confirmedParticipant.nama_lengkap);
+      setDepartemenInput(confirmedParticipant.departemen);
+      setWaNotice(null);
       setIsDuplicateReceipt(Boolean(res.duplicate));
 
       if (res.riwayat_peserta) {
@@ -413,6 +459,11 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     const persentase = Math.round((hadirSah / totalSesi) * 100);
     return { hadirSah, totalSesi, persentase };
   }, [activeParticipant, config.daftar_sesi.length, personalHistory]);
+
+  const canSubmitForm = Boolean(
+    activeParticipant ||
+      (normalizeWhatsApp(waInput).length >= 9 && namaInput.trim().length > 0 && departemenInput)
+  );
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -655,8 +706,11 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
               isDuplicateMessage={isDuplicateReceipt}
             />
           ) : (
-            <div className="space-y-4 pt-2 border-t border-[#E3EFF3]">
-              {/* Input Nomor WhatsApp */}
+            <form
+              onSubmit={(e) => void handleSubmitPresensi(e)}
+              className="space-y-4 pt-3 border-t border-[#E3EFF3]"
+            >
+              {/* 1. Input Nomor WhatsApp */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label
@@ -667,7 +721,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                   </label>
                   {lockedParticipant ? (
                     <span className="text-[11px] font-bold text-emerald-700">
-                      Nomor Anda Tersimpan
+                      Identitas Anda Tersimpan di HP Ini
                     </span>
                   ) : null}
                 </div>
@@ -681,15 +735,11 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                     readOnly={Boolean(lockedParticipant)}
                     onChange={(e) => {
                       setWaInput(e.target.value);
-                      setWaError(null);
+                      setWaNotice(null);
+                      setSubmitError(null);
                       if (verifiedParticipant && !lockedParticipant) {
                         setVerifiedParticipant(null);
                         setPersonalHistory([]);
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !lockedParticipant) {
-                        void handleCheckWa();
                       }
                     }}
                     placeholder="Masukkan nomor WhatsApp (contoh: 081234567890)"
@@ -705,21 +755,21 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                       type="button"
                       onClick={() => void handleCheckWa()}
                       disabled={checkingWa || !waInput.trim()}
-                      className="min-h-[48px] px-5 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-sm font-bold text-white flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                      className="min-h-[48px] px-4 rounded-xl bg-[#F3F9FB] hover:bg-[#E4F2F6] border border-[#CBE0E7] text-xs sm:text-sm font-bold text-[#0F7B8E] flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition cursor-pointer disabled:opacity-50"
                     >
                       {checkingWa ? (
                         <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                       ) : (
                         <Search className="w-4 h-4 shrink-0" />
                       )}
-                      <span>Cek Nomor WA</span>
+                      <span>Cek Nomor</span>
                     </button>
                   ) : null}
                 </div>
 
                 {demoMode && !lockedParticipant && !verifiedParticipant ? (
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#567682]">
-                    <span>Contoh nomor peserta:</span>
+                    <span>Nomor contoh (atau ketik nomor baru Anda):</span>
                     {DEMO_SAMPLE_WA_NUMBERS.map((sample) => (
                       <button
                         key={sample.wa}
@@ -736,15 +786,26 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                   </div>
                 ) : null}
 
-                {waError ? (
-                  <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>{waError}</span>
+                {waNotice ? (
+                  <div
+                    className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-start gap-2 border ${
+                      waNotice.type === 'error'
+                        ? 'bg-red-50 border-red-200 text-red-800'
+                        : 'bg-[#F2FAFC] border-[#CBE0E7] text-[#0F2C35]'
+                    }`}
+                  >
+                    {waNotice.type === 'error' ? (
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-[#0F7B8E] shrink-0 mt-0.5" />
+                    )}
+                    <span>{waNotice.text}</span>
                   </div>
                 ) : null}
               </div>
 
-              {/* Profil Peserta Terverifikasi */}
+              {/* 2. Jika sudah terverifikasi/terkunci -> tampilkan ringkasan identitas.
+                     Jika registrasi pertama kali -> input Nama Lengkap & Pilih Departemen langsung! */}
               {activeParticipant ? (
                 <div className="rounded-xl bg-[#F4FAFC] border border-[#D4E7EE] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-0.5 min-w-0">
@@ -763,7 +824,56 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                     </p>
                   </div>
                 </div>
-              ) : null}
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="input-nama-peserta"
+                      className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5"
+                    >
+                      <User className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
+                      <span>Nama Lengkap</span>
+                    </label>
+                    <input
+                      id="input-nama-peserta"
+                      type="text"
+                      value={namaInput}
+                      onChange={(e) => {
+                        setNamaInput(e.target.value);
+                        setSubmitError(null);
+                      }}
+                      placeholder="Masukkan nama lengkap Anda"
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="pilih-departemen-peserta"
+                      className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5"
+                    >
+                      <Building2 className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
+                      <span>Pilih Departemen</span>
+                    </label>
+                    <select
+                      id="pilih-departemen-peserta"
+                      value={departemenInput}
+                      onChange={(e) => {
+                        setDepartemenInput(e.target.value);
+                        setSubmitError(null);
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold text-[#0F2C35] focus:outline-none cursor-pointer"
+                    >
+                      <option value="">-- Pilih Departemen --</option>
+                      {config.daftar_departemen.map((dept) => (
+                        <option key={dept.nama} value={dept.nama}>
+                          {dept.nama}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
 
               {submitError ? (
                 <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2">
@@ -773,29 +883,26 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
               ) : null}
 
               {/* Tombol Konfirmasi Hadir Full-Width (Tetap Aktif walau di luar radius) */}
-              {activeParticipant ? (
-                <button
-                  type="button"
-                  onClick={() => void handleSubmitPresensi()}
-                  disabled={submitting}
-                  className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#0E7490] hover:brightness-105 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base tracking-wide shadow-lg shadow-teal-900/15 flex items-center justify-center gap-2.5 transition cursor-pointer disabled:opacity-60"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-                      <span>MENCATAT KEHADIRAN...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-5 h-5 shrink-0" />
-                      <span className="truncate">
-                        KONFIRMASI HADIR • {selectedSesi.toUpperCase()}
-                      </span>
-                    </>
-                  )}
-                </button>
-              ) : null}
-            </div>
+              <button
+                type="submit"
+                disabled={submitting || !canSubmitForm}
+                className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#0E7490] hover:brightness-105 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base tracking-wide shadow-lg shadow-teal-900/15 flex items-center justify-center gap-2.5 transition cursor-pointer disabled:opacity-50"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                    <span>MENCATAT KEHADIRAN...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-5 h-5 shrink-0" />
+                    <span className="truncate">
+                      KONFIRMASI HADIR • {selectedSesi.toUpperCase()}
+                    </span>
+                  </>
+                )}
+              </button>
+            </form>
           )}
         </section>
 
@@ -814,7 +921,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
               <p className="text-xs text-[#567682] leading-relaxed">
                 {activeParticipant
                   ? `Anda tercatat hadir sah pada ${personalStats.hadirSah} dari ${personalStats.totalSesi} sesi Musda V.`
-                  : 'Masukkan nomor WhatsApp di atas untuk melihat catatan kehadiran pribadi Anda di setiap pleno.'}
+                  : 'Isi data kehadiran Anda di atas untuk melihat catatan kehadiran pribadi di setiap pleno.'}
               </p>
             </div>
 
@@ -853,7 +960,10 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
                       ) : null}
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs text-[#567682]">
+                    <div className="flex items-center gap-3 text-xs text-[#567682] flex-wrap">
+                      {sesiRecap.waktu ? (
+                        <span className="tabular-nums font-medium">{sesiRecap.waktu} WITA ·</span>
+                      ) : null}
                       <span className="tabular-nums font-semibold text-[#0F7B8E]">
                         Kehadiran pleno: {sesiRecap.persentase.toFixed(0)}% ({sesiRecap.hadir_valid}/
                         {sesiRecap.total_terdaftar})
