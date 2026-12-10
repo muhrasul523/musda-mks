@@ -291,29 +291,31 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
 
           {/* KANAN (7 KOLOM): ANGKA TOTAL BESAR DI ATAS + REKAP SINGKATAN DEPARTEMEN KECIL DI BAWAH */}
           <section className="col-span-7 flex flex-col justify-between gap-[2vh] min-h-0">
-            {/* Kartu Utama Total Hadir (Angka Sangat Besar) */}
-            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2.4vw] py-[2.4vh] flex flex-col justify-center gap-[1.8vh] min-h-0">
-              <div className="flex items-center justify-between gap-4">
-                <div className="inline-flex items-center gap-2 text-[clamp(0.75rem,1.6vh,1.05rem)] font-extrabold uppercase tracking-[0.14em] text-[#0F7B8E]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-live-dot" />
-                  <Users className="w-5 h-5 shrink-0" />
-                  <span>TOTAL PESERTA HADIR</span>
-                </div>
-                <span className="tabular-nums text-[clamp(1.1rem,2.6vh,1.8rem)] font-black text-emerald-700">
-                  {displayedRecap.persentase.toFixed(1)}%
-                </span>
+            {/* Kartu Utama Total Hadir (Angka Sangat Besar & Rata Tengah) */}
+            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2.4vw] py-[2.2vh] flex flex-col items-center justify-center text-center gap-[1.4vh] min-h-0">
+              <div className="inline-flex items-center justify-center gap-2 text-[clamp(0.8rem,1.7vh,1.1rem)] font-extrabold uppercase tracking-[0.16em] text-[#0F7B8E]">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-live-dot" />
+                <Users className="w-5 h-5 shrink-0" />
+                <span>TOTAL PESERTA HADIR</span>
               </div>
 
-              <div className="flex items-baseline gap-[1.2vw] flex-wrap">
-                <span className="tabular-nums text-[clamp(4.2rem,14vh,8.8rem)] font-black leading-[0.9] tracking-tight text-[#0F2C35]">
+              <div className="w-full flex flex-col items-center justify-center">
+                <span className="tabular-nums text-[clamp(5.5rem,21vh,13.5rem)] font-black leading-[0.86] tracking-tight text-[#0F2C35] text-center">
                   {displayedRecap.hadir_valid}
                 </span>
-                <span className="tabular-nums text-[clamp(1.1rem,2.6vh,1.85rem)] font-extrabold text-[#567682]">
-                  / {displayedRecap.total_terdaftar} Peserta
-                </span>
+                <p className="tabular-nums text-[clamp(1.05rem,2.4vh,1.7rem)] font-extrabold text-[#567682] mt-[1.2vh]">
+                  dari <span className="text-[#0F2C35]">{displayedRecap.total_terdaftar}</span>{' '}
+                  Peserta{' '}
+                  <span className="text-[#B5CED7] mx-1.5" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-emerald-700 font-black">
+                    {displayedRecap.persentase.toFixed(1)}%
+                  </span>
+                </p>
               </div>
 
-              <div className="w-full h-[1.8vh] min-h-[12px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5">
+              <div className="w-full max-w-[92%] h-[1.8vh] min-h-[12px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5 mt-[0.4vh]">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] transition-all duration-700"
                   style={{ width: `${Math.min(100, displayedRecap.persentase)}%` }}

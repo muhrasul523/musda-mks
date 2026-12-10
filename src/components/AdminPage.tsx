@@ -1780,18 +1780,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
 
                     <div className="col-span-7 flex flex-col justify-between gap-1.5 h-full">
-                      <div className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-2.5 flex-1 flex flex-col justify-center">
+                      <div className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-2.5 flex-1 flex flex-col items-center justify-center text-center">
                         <p className="text-[8px] font-extrabold uppercase text-[#0F7B8E]">
                           TOTAL PESERTA HADIR
                         </p>
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="tabular-nums text-3xl font-black text-[#0F2C35] leading-none">
-                            {previewLayarRecap ? previewLayarRecap.hadir_valid : 0}
-                          </span>
-                          <span className="tabular-nums text-[10px] font-bold text-[#567682]">
-                            / {dashboard.total_terdaftar}
-                          </span>
-                        </div>
+                        <span className="tabular-nums text-4xl font-black text-[#0F2C35] leading-none mt-1">
+                          {previewLayarRecap ? previewLayarRecap.hadir_valid : 0}
+                        </span>
+                        <span className="tabular-nums text-[9px] font-bold text-[#567682] mt-1">
+                          dari {dashboard.total_terdaftar} Peserta
+                        </span>
                       </div>
 
                       <div className="grid grid-cols-3 gap-1">

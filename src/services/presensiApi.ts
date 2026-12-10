@@ -22,7 +22,8 @@ import { formatWhatsAppDisplay, normalizeWhatsApp } from '../utils/geo';
  * Ganti konstanta GAS_URL di bawah ini dengan URL Web App hasil deploy Code.gs
  * (contoh: "https://script.google.com/macros/s/AKfycb.../exec").
  */
-export const GAS_URL: string = 'TEMPEL_URL_WEB_APP_APPS_SCRIPT_DISINI';
+export const GAS_URL: string =
+  'https://script.google.com/macros/s/AKfycbw6dPfIsTEV4PntuYEQW1-X4pVkdM7QFFQyz5D7jIVPyRJLe_rG3ixDKRw3aci45j194A/exec';
 
 export function isGasConfigured(): boolean {
   const url = GAS_URL.trim();
