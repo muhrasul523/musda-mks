@@ -9,15 +9,18 @@ import {
   ClipboardList,
   Clock,
   Copy,
+  Crosshair,
   Download,
   FileCode2,
   Image as ImageIcon,
   KeyRound,
   Loader2,
   LogOut,
+  MapPin,
   Monitor,
   Palette,
   Plus,
+  Power,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -40,8 +43,8 @@ import {
   adminSaveBranding,
   adminSaveDepartments,
   adminSaveLayar,
+  adminSaveLocation,
   adminSaveSessions,
-  adminSetSession,
   DEFAULT_EVENT_FLYER,
   DEFAULT_EVENT_LOGO,
   EVENT_META,
@@ -97,18 +100,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [records, setRecords] = useState<AttendanceReceipt[]>([]);
   const [recordsLoading, setRecordsLoading] = useState(false);
 
-  // Tab 2: Kontrol Sesi Aktif, Timer & Editor Daftar Sesi Rundown
-  const [selectedSession, setSelectedSession] = useState(config.sesi_aktif);
-  const initialActiveDuration =
-    config.daftar_sesi_detail.find((s) => s.nama === config.sesi_aktif)?.durasi_menit || 30;
-  const [durationMinutes, setDurationMinutes] = useState(initialActiveDuration);
-  const [radiusMeter, setRadiusMeter] = useState(config.radius_meter);
-  const [sessionLoading, setSessionLoading] = useState(false);
-
+  // Tab 2: Kelola Daftar Sesi (Aktif/Nonaktif Multi-Sesi) & Pengaturan Titik Lokasi Kegiatan
   const [editableSessions, setEditableSessions] = useState<SessionDefinition[]>(() =>
     config.daftar_sesi_detail.map((s) => ({ ...s }))
   );
   const [sessionsSaving, setSessionsSaving] = useState(false);
+  const [togglingSessionIdx, setTogglingSessionIdx] = useState<number | null>(null);
+
+  const [targetLatInput, setTargetLatInput] = useState(String(config.target_lat));
+  const [targetLngInput, setTargetLngInput] = useState(String(config.target_lng));
+  const [radiusMeter, setRadiusMeter] = useState(config.radius_meter);
+  const [coordsPasteInput, setCoordsPasteInput] = useState('');
+  const [locatingAdmin, setLocatingAdmin] = useState(false);
+  const [locationSaving, setLocationSaving] = useState(false);
 
   // Tab 3: Kelola Daftar Departemen (Nama & Singkatan)
   const [editableDepartments, setEditableDepartments] = useState<DepartmentDefinition[]>(() =>
@@ -159,13 +163,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   // Sinkronkan default config saat dashboard berubah
   useEffect(() => {
-    setSelectedSession(config.sesi_aktif);
-    const matchedDef = config.daftar_sesi_detail.find((s) => s.nama === config.sesi_aktif);
-    if (matchedDef) {
-      setDurationMinutes(matchedDef.durasi_menit);
-    }
     setEditableSessions(config.daftar_sesi_detail.map((s) => ({ ...s })));
     setEditableDepartments(config.daftar_departemen.map((d) => ({ ...d })));
+    setTargetLatInput(String(config.target_lat));
+    setTargetLngInput(String(config.target_lng));
     setRadiusMeter(config.radius_meter);
     setLayarSesi(config.layar_sesi || config.sesi_aktif);
     setLayarLinkText(config.layar_link_text || '');
@@ -391,54 +392,49 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleSelectSessionForActivation = (sesiName: string) => {
-    setSelectedSession(sesiName);
-    const found = config.daftar_sesi_detail.find((s) => s.nama === sesiName);
-    if (found && found.durasi_menit > 0) {
-      setDurationMinutes(found.durasi_menit);
-    }
+  // Kelola Tambah / Edit / Hapus / Toggle Aktif-Nonaktif Sesi Pleno (Mendukung 2+ Sesi Aktif Bersamaan)
+  const handleUpdateEditableSession = (
+    idx: number,
+    field: keyof SessionDefinition,
+    value: string | number | boolean
+  ) => {
+    setEditableSessions((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
+    );
   };
 
-  const handleActivateSession = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleToggleSessionActive = async (idx: number) => {
     if (!unlockedPin) return;
-    setSessionLoading(true);
+    const nextSessions = editableSessions.map((item, i) =>
+      i === idx ? { ...item, aktif: !item.aktif } : item
+    );
+    const validRows = nextSessions.filter((s) => s.nama.trim().length > 0);
+    if (validRows.length === 0) return;
+
+    setEditableSessions(nextSessions);
+    setTogglingSessionIdx(idx);
     setFeedback(null);
     try {
-      const res = await adminSetSession(
-        unlockedPin,
-        selectedSession,
-        Math.max(1, Number(durationMinutes) || 30),
-        Math.max(10, Number(radiusMeter) || 150)
-      );
+      const res = await adminSaveSessions(unlockedPin, validRows);
       if (!res.ok) {
-        setFeedback({ type: 'error', text: res.error || 'Gagal mengaktifkan sesi.' });
+        setFeedback({ type: 'error', text: res.error || 'Gagal mengubah status sesi.' });
+        setEditableSessions(config.daftar_sesi_detail.map((s) => ({ ...s })));
       } else {
         if (res.dashboard) onDashboardUpdate(res.dashboard);
+        const toggled = nextSessions[idx];
         setFeedback({
           type: 'success',
-          text: res.message || 'Sesi aktif dan timer berhasil diperbarui.',
+          text: `Sesi "${toggled.nama}" berhasil diubah menjadi ${toggled.aktif ? 'AKTIF' : 'NONAKTIF'}.`,
         });
       }
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan sesi.',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui status sesi.',
       });
     } finally {
-      setSessionLoading(false);
+      setTogglingSessionIdx(null);
     }
-  };
-
-  // Kelola Tambah / Edit / Hapus Sesi Pleno
-  const handleUpdateEditableSession = (
-    idx: number,
-    field: keyof SessionDefinition,
-    value: string | number
-  ) => {
-    setEditableSessions((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item))
-    );
   };
 
   const handleAddSessionRow = () => {
@@ -449,6 +445,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         nama: `Sidang Pleno Tambahan ${nextNum}`,
         waktu: '',
         durasi_menit: 30,
+        aktif: false,
       },
     ]);
   };
@@ -476,7 +473,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         if (res.dashboard) onDashboardUpdate(res.dashboard);
         setFeedback({
           type: 'success',
-          text: res.message || 'Daftar sesi dan durasi berhasil disimpan.',
+          text: res.message || 'Daftar sesi & status aktif berhasil disimpan.',
         });
       }
     } catch (err) {
@@ -486,6 +483,93 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       });
     } finally {
       setSessionsSaving(false);
+    }
+  };
+
+  // Pengaturan Titik Lokasi Kegiatan (Latitude, Longitude) & Radius (Meter)
+  const handleQuickPasteCoords = (raw: string) => {
+    setCoordsPasteInput(raw);
+    const parts = raw
+      .replace(/[()]/g, '')
+      .split(/[\s,;]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      const parsedLat = Number(parts[0]);
+      const parsedLng = Number(parts[1]);
+      if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
+        setTargetLatInput(String(parsedLat));
+        setTargetLngInput(String(parsedLng));
+      }
+    }
+  };
+
+  const handleUseCurrentLocationForAdmin = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setFeedback({ type: 'error', text: 'Browser ini belum mendukung pembacaan lokasi GPS.' });
+      return;
+    }
+    setLocatingAdmin(true);
+    setFeedback(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setTargetLatInput(String(lat));
+        setTargetLngInput(String(lng));
+        setCoordsPasteInput(`${lat}, ${lng}`);
+        setLocatingAdmin(false);
+        setFeedback({
+          type: 'success',
+          text: `Koordinat lokasi Anda saat ini berhasil diambil (${lat}, ${lng}). Klik "Simpan Lokasi & Radius" untuk menerapkan.`,
+        });
+      },
+      () => {
+        setLocatingAdmin(false);
+        setFeedback({
+          type: 'error',
+          text: 'Gagal mengambil lokasi saat ini. Pastikan izin lokasi browser sudah diaktifkan.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleSaveLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unlockedPin) return;
+    const lat = Number(targetLatInput.trim().replace(',', '.'));
+    const lng = Number(targetLngInput.trim().replace(',', '.'));
+    const rad = Math.max(10, Number(radiusMeter) || 150);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      setFeedback({
+        type: 'error',
+        text: 'Koordinat Latitude / Longitude tidak valid. Contoh Makassar: -5.154632, 119.446519.',
+      });
+      return;
+    }
+
+    setLocationSaving(true);
+    setFeedback(null);
+    try {
+      const res = await adminSaveLocation(unlockedPin, lat, lng, rad);
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: res.error || 'Gagal menyimpan lokasi kegiatan.' });
+      } else {
+        if (res.dashboard) onDashboardUpdate(res.dashboard);
+        setFeedback({
+          type: 'success',
+          text: res.message || 'Titik lokasi kegiatan dan radius berhasil diperbarui.',
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan lokasi kegiatan.',
+      });
+    } finally {
+      setLocationSaving(false);
     }
   };
 
@@ -947,7 +1031,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             }`}
           >
             <Clock className="w-4 h-4 shrink-0" />
-            <span>Sesi & Timer</span>
+            <span>Sesi & Lokasi</span>
           </button>
 
           <button
@@ -1147,10 +1231,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     className="min-h-[44px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-bold text-[#0F2C35] focus:outline-none cursor-pointer"
                   >
                     <option value="ALL">Semua Sesi / Pleno</option>
-                    {config.daftar_sesi.map((sesi) => (
-                      <option key={sesi} value={sesi}>
-                        {sesi}
-                        {sesi === config.sesi_aktif ? ' (Aktif)' : ''}
+                    {config.daftar_sesi_detail.map((sesi) => (
+                      <option key={sesi.nama} value={sesi.nama}>
+                        {sesi.nama}
+                        {sesi.aktif ? ' (Aktif)' : ''}
                       </option>
                     ))}
                   </select>
@@ -1303,122 +1387,27 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         ) : null}
 
         {/* ============================================================
-            TAB 2: KONTROL SESI AKTIF, TIMER & KELOLA RUNDOWN SESI
+            TAB 2: KELOLA SESI PLENO (AKTIF / NONAKTIF MULTI-SESI) & LOKASI KEGIATAN
            ============================================================ */}
         {activeTab === 'session' ? (
           <div className="space-y-6">
-            <form
-              onSubmit={(e) => void handleActivateSession(e)}
-              className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
-            >
-              <div className="space-y-1">
-                <h2 className="text-base font-extrabold text-[#0F2C35]">
-                  Aktifkan Sesi / Pleno & Atur Waktu Countdown
-                </h2>
-                <p className="text-xs text-[#567682] leading-relaxed">
-                  Saat memilih sesi di bawah, durasi otomatis mengikuti jadwal Rundown Acara Musda V, namun tetap bebas Anda sesuaikan sebelum diaktifkan.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <label
-                  htmlFor="admin-select-sesi"
-                  className="block text-xs font-bold text-[#0F2C35]"
-                >
-                  Pilih Sesi / Pleno Aktif
-                </label>
-                <select
-                  id="admin-select-sesi"
-                  value={selectedSession}
-                  onChange={(e) => handleSelectSessionForActivation(e.target.value)}
-                  className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold text-[#0F2C35] focus:outline-none"
-                >
-                  {config.daftar_sesi_detail.map((sesi) => (
-                    <option key={sesi.nama} value={sesi.nama}>
-                      {sesi.nama}
-                      {sesi.waktu ? ` (${sesi.waktu})` : ''} — {sesi.durasi_menit} mnt
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label htmlFor="admin-durasi" className="block text-xs font-bold text-[#0F2C35]">
-                    Durasi Presensi (Menit)
-                  </label>
-                  <input
-                    id="admin-durasi"
-                    type="number"
-                    min={1}
-                    max={720}
-                    value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
-                  />
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[15, 30, 45, 60, 90].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setDurationMinutes(preset)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] tabular-nums font-bold border cursor-pointer transition ${
-                          durationMinutes === preset
-                            ? 'bg-[#0F7B8E] border-[#0F7B8E] text-white'
-                            : 'bg-white border-[#CBE0E7] text-[#4C6B76] hover:text-[#0F2C35]'
-                        }`}
-                      >
-                        {preset} mnt
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label htmlFor="admin-radius" className="block text-xs font-bold text-[#0F2C35]">
-                    Radius Lokasi Acara (Meter)
-                  </label>
-                  <input
-                    id="admin-radius"
-                    type="number"
-                    min={10}
-                    max={10000}
-                    value={radiusMeter}
-                    onChange={(e) => setRadiusMeter(Number(e.target.value))}
-                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
-                  />
-                  <p className="text-[11px] text-[#567682]">
-                    Disarankan 100 – 250 m untuk area hotel/gedung pertemuan.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={sessionLoading}
-                className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:brightness-105 transition cursor-pointer disabled:opacity-60"
-              >
-                {sessionLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                ) : (
-                  <Clock className="w-4 h-4 shrink-0" />
-                )}
-                <span>Aktifkan Sesi & Mulai Countdown</span>
-              </button>
-            </form>
-
-            {/* Kelola Daftar Sesi & Durasi (Tambah / Edit / Hapus) */}
+            {/* Kelola Daftar Sesi Pleno, Aktif / Nonaktif & Durasi Rundown */}
             <form
               onSubmit={(e) => void handleSaveSessionsList(e)}
-              className="bento-card rounded-2xl p-5 sm:p-6 space-y-4"
+              className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 className="text-base font-extrabold text-[#0F2C35]">
-                    Kelola Daftar Sesi Pleno & Durasi Rundown
-                  </h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-extrabold text-[#0F2C35]">
+                      Kelola Daftar Sesi Pleno (Aktif / Nonaktif)
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold tabular-nums">
+                      {editableSessions.filter((s) => s.aktif).length} Sesi Aktif
+                    </span>
+                  </div>
                   <p className="text-xs text-[#567682] leading-relaxed">
-                    Tambah, ubah nama pleno, jadwal waktu, atau durasi default masing-masing sesi sesuai kebutuhan Musda V.
+                    Hanya sesi berstatus <strong className="text-emerald-700">Aktif</strong> yang tampil dan dapat dipilih peserta. Anda dapat mengaktifkan 1, 2, atau beberapa sesi sekaligus secara bersamaan.
                   </p>
                 </div>
 
@@ -1433,78 +1422,110 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
 
               <div className="space-y-3">
-                {editableSessions.map((sesi, index) => (
-                  <div
-                    key={`sesi-row-${index}`}
-                    className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
-                  >
-                    <div className="md:col-span-6 space-y-1">
-                      <label className="block text-[11px] font-bold text-[#567682]">
-                        Nama Sesi / Pleno #{index + 1}
-                      </label>
-                      <input
-                        type="text"
-                        value={sesi.nama}
-                        onChange={(e) => handleUpdateEditableSession(index, 'nama', e.target.value)}
-                        placeholder="Contoh: Sidang Pleno I • Pembahasan Tatib"
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none"
-                      />
-                    </div>
+                {editableSessions.map((sesi, index) => {
+                  const isToggling = togglingSessionIdx === index;
+                  return (
+                    <div
+                      key={`sesi-row-${index}`}
+                      className={`rounded-xl border p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end transition ${
+                        sesi.aktif
+                          ? 'bg-emerald-50/50 border-emerald-300'
+                          : 'bg-[#F7FBFC] border-[#DCEBF0]'
+                      }`}
+                    >
+                      <div className="md:col-span-5 space-y-1">
+                        <label className="block text-[11px] font-bold text-[#567682]">
+                          Nama Sesi / Pleno #{index + 1}
+                        </label>
+                        <input
+                          type="text"
+                          value={sesi.nama}
+                          onChange={(e) =>
+                            handleUpdateEditableSession(index, 'nama', e.target.value)
+                          }
+                          placeholder="Contoh: Sidang Pleno I • Pembahasan Tatib"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold text-[#0F2C35] focus:outline-none"
+                        />
+                      </div>
 
-                    <div className="md:col-span-3 space-y-1">
-                      <label className="block text-[11px] font-bold text-[#567682]">
-                        Waktu Rundown
-                      </label>
-                      <input
-                        type="text"
-                        value={sesi.waktu || ''}
-                        onChange={(e) =>
-                          handleUpdateEditableSession(index, 'waktu', e.target.value)
-                        }
-                        placeholder="07.00 - 08.30"
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold tabular-nums text-[#0F2C35] focus:outline-none"
-                      />
-                    </div>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="block text-[11px] font-bold text-[#567682]">
+                          Waktu Rundown
+                        </label>
+                        <input
+                          type="text"
+                          value={sesi.waktu || ''}
+                          onChange={(e) =>
+                            handleUpdateEditableSession(index, 'waktu', e.target.value)
+                          }
+                          placeholder="07.00 - 08.30"
+                          className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold tabular-nums text-[#0F2C35] focus:outline-none"
+                        />
+                      </div>
 
-                    <div className="md:col-span-2 space-y-1">
-                      <label className="block text-[11px] font-bold text-[#567682]">
-                        Durasi (Mnt)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={720}
-                        value={sesi.durasi_menit}
-                        onChange={(e) =>
-                          handleUpdateEditableSession(
-                            index,
-                            'durasi_menit',
-                            Math.max(1, Number(e.target.value) || 30)
-                          )
-                        }
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
-                      />
-                    </div>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="block text-[11px] font-bold text-[#567682]">
+                          Durasi (Mnt)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={720}
+                          value={sesi.durasi_menit}
+                          onChange={(e) =>
+                            handleUpdateEditableSession(
+                              index,
+                              'durasi_menit',
+                              Math.max(1, Number(e.target.value) || 30)
+                            )
+                          }
+                          className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                        />
+                      </div>
 
-                    <div className="md:col-span-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSessionRow(index)}
-                        disabled={editableSessions.length <= 1}
-                        title="Hapus Sesi"
-                        className="min-h-[42px] min-w-[42px] rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-600 flex items-center justify-center cursor-pointer transition disabled:opacity-40"
-                      >
-                        <Trash2 className="w-4 h-4 shrink-0" />
-                      </button>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="block text-[11px] font-bold text-[#567682]">
+                          Status Presensi
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleSessionActive(index)}
+                          disabled={isToggling || sessionsSaving}
+                          className={`w-full min-h-[42px] px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 border transition cursor-pointer disabled:opacity-60 ${
+                            sesi.aktif
+                              ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white shadow-sm'
+                              : 'bg-white hover:bg-[#EDF5F8] border-[#C6DEE6] text-[#567682]'
+                          }`}
+                        >
+                          {isToggling ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <Power className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{sesi.aktif ? 'Aktif' : 'Nonaktif'}</span>
+                        </button>
+                      </div>
+
+                      <div className="md:col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSessionRow(index)}
+                          disabled={editableSessions.length <= 1}
+                          title="Hapus Sesi"
+                          className="min-h-[42px] min-w-[42px] rounded-xl bg-white hover:bg-red-50 border border-[#CBE0E7] hover:border-red-200 text-[#567682] hover:text-red-600 flex items-center justify-center cursor-pointer transition disabled:opacity-40"
+                        >
+                          <Trash2 className="w-4 h-4 shrink-0" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <button
                 type="submit"
                 disabled={sessionsSaving}
-                className="w-full min-h-[46px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] hover:brightness-105 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
                 {sessionsSaving ? (
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1512,6 +1533,113 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <Save className="w-4 h-4 shrink-0" />
                 )}
                 <span>Simpan Perubahan Daftar Sesi</span>
+              </button>
+            </form>
+
+            {/* Pengaturan Titik Lokasi Kegiatan (Latitude, Longitude) & Radius */}
+            <form
+              onSubmit={(e) => void handleSaveLocation(e)}
+              className="bento-card rounded-2xl p-5 sm:p-6 space-y-5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="text-base font-extrabold text-[#0F2C35] flex items-center gap-2">
+                    <MapPin className="w-4 h-4 text-[#F97316] shrink-0" />
+                    <span>Pengaturan Titik Lokasi Kegiatan & Radius</span>
+                  </h2>
+                  <p className="text-xs text-[#567682] leading-relaxed">
+                    Atur titik koordinat (Latitude, Longitude) tempat acara serta jarak maksimal (radius) agar kehadiran peserta di dalam area tercatat sah.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleUseCurrentLocationForAdmin}
+                  disabled={locatingAdmin}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F4FAFC] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-[#0F7B8E] text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer transition disabled:opacity-60"
+                >
+                  {locatingAdmin ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Crosshair className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>Ambil Lokasi Saya Sekarang</span>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="admin-paste-coords"
+                  className="block text-xs font-bold text-[#0F2C35]"
+                >
+                  Tempel Cepat Koordinat Google Maps (Opsional)
+                </label>
+                <input
+                  id="admin-paste-coords"
+                  type="text"
+                  value={coordsPasteInput}
+                  onChange={(e) => handleQuickPasteCoords(e.target.value)}
+                  placeholder="Tempel koordinat dari Google Maps, contoh: -5.154632, 119.446519"
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#F7FBFC] border border-[#C6DEE6] focus:border-[#0F7B8E] text-xs sm:text-sm font-semibold tabular-nums text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-lat" className="block text-xs font-bold text-[#0F2C35]">
+                    Latitude (Lintang)
+                  </label>
+                  <input
+                    id="admin-lat"
+                    type="text"
+                    value={targetLatInput}
+                    onChange={(e) => setTargetLatInput(e.target.value)}
+                    placeholder="-5.154632"
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-lng" className="block text-xs font-bold text-[#0F2C35]">
+                    Longitude (Bujur)
+                  </label>
+                  <input
+                    id="admin-lng"
+                    type="text"
+                    value={targetLngInput}
+                    onChange={(e) => setTargetLngInput(e.target.value)}
+                    placeholder="119.446519"
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-radius" className="block text-xs font-bold text-[#0F2C35]">
+                    Radius Area (Meter)
+                  </label>
+                  <input
+                    id="admin-radius"
+                    type="number"
+                    min={10}
+                    max={10000}
+                    value={radiusMeter}
+                    onChange={(e) => setRadiusMeter(Number(e.target.value))}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold tabular-nums text-[#0F2C35] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={locationSaving}
+                className="w-full min-h-[46px] px-4 rounded-xl bg-[#0F2C35] hover:bg-[#173E4A] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
+              >
+                {locationSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <MapPin className="w-4 h-4 shrink-0" />
+                )}
+                <span>Simpan Titik Lokasi & Radius</span>
               </button>
             </form>
           </div>
@@ -1640,7 +1768,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   {config.daftar_sesi_detail.map((sesi) => (
                     <option key={sesi.nama} value={sesi.nama}>
                       {sesi.nama}
-                      {sesi.nama === config.sesi_aktif ? ' (Sesi Aktif)' : ''}
+                      {sesi.aktif ? ' (Aktif)' : ''}
                     </option>
                   ))}
                 </select>
@@ -1871,7 +1999,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   type="tel"
                   value={resetWa}
                   onChange={(e) => setResetWa(e.target.value)}
-                  placeholder="Contoh: 081234567890"
+                  placeholder="Contoh: 6285342576682 atau 085342576682"
                   className="w-full min-h-[46px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold tabular-nums text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
                 />
               </div>

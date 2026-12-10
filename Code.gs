@@ -6,12 +6,13 @@
  * Fitur Backend:
  * - Penyimpanan file unggahan (Logo, Preview WA, Barcode) ke Google Drive Folder:
  *   https://drive.google.com/drive/folders/1FlawL2oq3i78WI99nOIhSfT6JHhopuPH
- * - Registrasi otomatis peserta baru (input WA, Nama Lengkap, Pilih Departemen)
- *   sekaligus kunci perangkat 1 HP = 1 Nomor WA
+ * - Format Nomor WA akhir konsisten 628... (tanpa spasi, +, atau tanda hubung)
+ * - Nama lengkap otomatis HURUF BESAR (UPPERCASE)
+ * - Multi-sesi aktif bersamaan (toggle aktif/nonaktif per sesi dari /admin)
+ * - Pengaturan titik koordinat lokasi (Latitude, Longitude) & radius dari /admin
+ * - Daftar pendaftar terbaru (recent_attendees) untuk spotlight realtime di /layar
+ * - Registrasi otomatis peserta baru + kunci perangkat 1 HP = 1 Nomor WA
  * - Manajemen daftar departemen (Nama & Singkatan) dari halaman /admin
- * - Rekap kehadiran per sesi & per departemen (dengan singkatan untuk /layar)
- * - Pemetaan kolom dinamis berdasarkan nama header & LockService anti-bentrok
- * - Sesi sesuai Rundown Acara Musda V (Registrasi Peserta + Sidang Pleno I–VI)
  * ============================================================================
  */
 
@@ -30,37 +31,44 @@ var DEFAULT_RUNDOWN_SESI = [
   {
     nama: "Registrasi Peserta",
     waktu: "07.00 - 08.30",
-    durasi_menit: 90
+    durasi_menit: 90,
+    aktif: true
   },
   {
     nama: "Sidang Pleno I • Pembahasan Tata Tertib (Tatib) dan Matriks Manual Acara Musda",
     waktu: "11.30 - 12.00",
-    durasi_menit: 30
+    durasi_menit: 30,
+    aktif: false
   },
   {
     nama: "Sidang Pleno II • Pembacaan dan Pembahasan LPJ Ketua DPD",
     waktu: "13.30 - 14.30",
-    durasi_menit: 60
+    durasi_menit: 60,
+    aktif: false
   },
   {
     nama: "Sidang Pleno III • Pembahasan Rekomendasi Organisasi",
     waktu: "14.30 - 15.15",
-    durasi_menit: 45
+    durasi_menit: 45,
+    aktif: false
   },
   {
     nama: "Sidang Pleno IV • Pembahasan Kriteria dan Mekanisme Pemilihan Ketua DPD",
     waktu: "16.00 - 16.30",
-    durasi_menit: 30
+    durasi_menit: 30,
+    aktif: false
   },
   {
     nama: "Sidang Pleno V • Pemilihan Ketua DPD dan Sekaligus Penetapannya",
     waktu: "16.30 - 17.00",
-    durasi_menit: 30
+    durasi_menit: 30,
+    aktif: false
   },
   {
     nama: "Sidang Pleno VI • Serah Terima Amanah Ketua DPD dan Pidato Singkat",
     waktu: "17.00 - 18.00",
-    durasi_menit: 60
+    durasi_menit: 60,
+    aktif: false
   }
 ];
 
@@ -110,7 +118,6 @@ function setupDatabase() {
     configSheet.getRange(1, 1, configRows.length, 2).setValues(configRows);
     configSheet.setFrozenRows(1);
   } else {
-    // Pastikan kunci konfigurasi terbaru tersedia tanpa menimpa pengaturan lama
     ensureConfigKey_("daftar_sesi_json", JSON.stringify(DEFAULT_RUNDOWN_SESI));
     ensureConfigKey_("daftar_departemen_json", JSON.stringify(DEFAULT_DEPARTEMEN));
     ensureConfigKey_("layar_sesi", DEFAULT_RUNDOWN_SESI[0].nama);
@@ -165,9 +172,6 @@ function setupDatabase() {
 
 /**
  * Handler HTTP GET
- * - ?action=dashboard
- * - ?action=cek_peserta&wa=...&device_id=...&sesi=...
- * - ?action=admin_rekap&pin=...&sesi=...
  */
 function doGet(e) {
   try {
@@ -237,6 +241,10 @@ function doPost(e) {
       return jsonResponse_(handleAdminSaveSessions_(body));
     }
 
+    if (action === "admin_save_location") {
+      return jsonResponse_(handleAdminSaveLocation_(body));
+    }
+
     if (action === "admin_save_departments") {
       return jsonResponse_(handleAdminSaveDepartments_(body));
     }
@@ -271,17 +279,21 @@ function doPost(e) {
 
 function handleCekPeserta_(waRaw, deviceId, requestedSesi) {
   var waNorm = normalizeWa_(waRaw);
-  if (!waNorm || waNorm.length < 9) {
+  if (!waNorm || waNorm.length < 10) {
     return {
       ok: false,
-      error: "Nomor WhatsApp belum lengkap. Masukkan minimal 9 digit angka."
+      error: "Nomor WhatsApp belum lengkap. Masukkan nomor WhatsApp aktif Anda."
     };
   }
 
   var ss = getSpreadsheet_();
   var pesertaSheet = ss.getSheetByName(CONFIG_APP.SHEET_PESERTA);
   if (!pesertaSheet) {
-    return { ok: false, code: "NOT_FOUND", error: "Nomor WhatsApp belum tercatat. Silakan isi Nama Lengkap dan pilih Departemen untuk registrasi pertama kali." };
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Nomor WhatsApp belum tercatat. Silakan lengkapi Nama Lengkap dan Departemen Anda."
+    };
   }
 
   var pesertaData = readSheetAsObjects_(pesertaSheet);
@@ -297,7 +309,7 @@ function handleCekPeserta_(waRaw, deviceId, requestedSesi) {
     return {
       ok: false,
       code: "NOT_FOUND",
-      error: "Nomor WhatsApp belum tercatat. Silakan lengkapi Nama Lengkap dan Departemen di bawah untuk registrasi langsung."
+      error: "Nomor WhatsApp belum tercatat. Silakan lengkapi Nama Lengkap dan Departemen Anda."
     };
   }
 
@@ -319,7 +331,7 @@ function handleCekPeserta_(waRaw, deviceId, requestedSesi) {
     ok: true,
     peserta: {
       id_peserta: String(found["ID_Peserta"] || ""),
-      nama_lengkap: String(found["Nama_Lengkap"] || ""),
+      nama_lengkap: String(found["Nama_Lengkap"] || "").toUpperCase(),
       departemen: String(found["Departemen"] || ""),
       nomor_wa: formatDisplayWa_(found["Nomor_WA"]),
       device_locked: Boolean(existingDevice)
@@ -362,11 +374,11 @@ function handleAdminRekap_(pin, filterSesi) {
 function handleSubmitPresensi_(body) {
   var waNorm = normalizeWa_(body.wa || body.nomor_wa || "");
   var deviceId = String(body.device_id || "").trim();
-  var inputNama = String(body.nama_lengkap || "").trim();
+  var inputNama = String(body.nama_lengkap || "").trim().toUpperCase();
   var inputDept = String(body.departemen || "").trim();
 
-  if (!waNorm || waNorm.length < 9 || !deviceId) {
-    return { ok: false, error: "Masukkan Nomor WhatsApp yang valid (minimal 9 digit)." };
+  if (!waNorm || waNorm.length < 10 || !deviceId) {
+    return { ok: false, error: "Masukkan Nomor WhatsApp yang valid." };
   }
 
   var ss = getSpreadsheet_();
@@ -377,7 +389,19 @@ function handleSubmitPresensi_(body) {
   }
 
   var cfg = readConfigMap_();
-  var sesiDipilih = String(body.sesi || cfg.sesi_aktif || DEFAULT_RUNDOWN_SESI[0].nama);
+  var sesiDipilih = String(body.sesi || cfg.sesi_aktif || DEFAULT_RUNDOWN_SESI[0].nama).trim();
+
+  // Pastikan sesi yang dipilih sedang berstatus aktif
+  var sesiDef = null;
+  for (var s = 0; s < cfg.daftar_sesi_detail.length; s++) {
+    if (cfg.daftar_sesi_detail[s].nama === sesiDipilih) {
+      sesiDef = cfg.daftar_sesi_detail[s];
+      break;
+    }
+  }
+  if (sesiDef && sesiDef.aktif === false) {
+    return { ok: false, error: "Sesi '" + sesiDipilih + "' sedang tidak aktif." };
+  }
 
   var pesertaData = readSheetAsObjects_(pesertaSheet);
   var matchedRow = null;
@@ -410,9 +434,8 @@ function handleSubmitPresensi_(body) {
   var finalDisplayWa = formatDisplayWa_(waNorm);
 
   if (!matchedRow) {
-    // Registrasi awal otomatis: wajib isi Nama Lengkap & Departemen
     if (!inputNama) {
-      return { ok: false, error: "Silakan isi Nama Lengkap Anda untuk registrasi pertama kali." };
+      return { ok: false, error: "Silakan isi Nama Lengkap Anda terlebih dahulu." };
     }
     if (!inputDept) {
       return { ok: false, error: "Silakan pilih Departemen Anda terlebih dahulu." };
@@ -443,7 +466,7 @@ function handleSubmitPresensi_(body) {
     }
 
     finalIdPeserta = String(matchedRow["ID_Peserta"] || "");
-    finalNama = String(matchedRow["Nama_Lengkap"] || inputNama).trim();
+    finalNama = String(matchedRow["Nama_Lengkap"] || inputNama).trim().toUpperCase();
     finalDept = String(matchedRow["Departemen"] || inputDept).trim();
     finalDisplayWa = formatDisplayWa_(matchedRow["Nomor_WA"]);
 
@@ -641,7 +664,8 @@ function handleAdminSaveSessions_(body) {
     cleaned.push({
       nama: nama,
       waktu: String(item.waktu || "").trim(),
-      durasi_menit: dur
+      durasi_menit: dur,
+      aktif: Boolean(item.aktif)
     });
   }
 
@@ -653,16 +677,52 @@ function handleAdminSaveSessions_(body) {
   setConfigValue_("daftar_sesi", names.join("|"));
   setConfigValue_("daftar_sesi_json", JSON.stringify(cleaned));
 
-  if (names.indexOf(cfg.sesi_aktif) === -1) {
-    setConfigValue_("sesi_aktif", names[0]);
-  }
+  var activeList = cleaned.filter(function (s) { return s.aktif; });
+  var primaryActive = activeList.length > 0 ? activeList[0] : cleaned[0];
+  setConfigValue_("sesi_aktif", primaryActive.nama);
+  setConfigValue_(
+    "sesi_berakhir_iso",
+    new Date(new Date().getTime() + primaryActive.durasi_menit * 60 * 1000).toISOString()
+  );
+
   if (cfg.layar_sesi && names.indexOf(cfg.layar_sesi) === -1) {
-    setConfigValue_("layar_sesi", names[0]);
+    setConfigValue_("layar_sesi", primaryActive.nama);
   }
 
   return {
     ok: true,
-    message: "Daftar sesi & durasi rundown berhasil disimpan (" + cleaned.length + " sesi).",
+    message: "Daftar sesi diperbarui (" + activeList.length + " sesi aktif dari " + cleaned.length + " sesi).",
+    dashboard: buildDashboardPayload_()
+  };
+}
+
+function handleAdminSaveLocation_(body) {
+  var cfg = readConfigMap_();
+  if (String(body.pin || "").trim() !== String(cfg.admin_pin)) {
+    return { ok: false, error: "PIN Admin tidak valid." };
+  }
+
+  var lat = Number(body.target_lat);
+  var lng = Number(body.target_lng);
+  var radius = Math.round(Number(body.radius_meter));
+
+  if (isNaN(lat) || lat < -90 || lat > 90) {
+    return { ok: false, error: "Nilai Latitude tidak valid (antara -90 hingga 90)." };
+  }
+  if (isNaN(lng) || lng < -180 || lng > 180) {
+    return { ok: false, error: "Nilai Longitude tidak valid (antara -180 hingga 180)." };
+  }
+  if (isNaN(radius) || radius < 10 || radius > 50000) {
+    return { ok: false, error: "Radius lokasi harus antara 10 hingga 50.000 meter." };
+  }
+
+  setConfigValue_("target_lat", String(lat));
+  setConfigValue_("target_lng", String(lng));
+  setConfigValue_("radius_meter", String(radius));
+
+  return {
+    ok: true,
+    message: "Titik lokasi kegiatan (" + lat.toFixed(5) + ", " + lng.toFixed(5) + ") & radius " + radius + " m berhasil disimpan.",
     dashboard: buildDashboardPayload_()
   };
 }
@@ -824,7 +884,6 @@ function buildDashboardPayload_() {
 
   var totalTerdaftar = pesertaRows.length;
 
-  // Peta singkatan departemen dari Config
   var deptAbbrevMap = {};
   var orderedDeptNames = [];
   for (var d = 0; d < cfg.daftar_departemen.length; d++) {
@@ -847,6 +906,7 @@ function buildDashboardPayload_() {
   var sesiLuarMap = {};
   var sesiDeptValidMap = {};
   var uniqueValidAll = {};
+  var recentAttendees = [];
 
   for (var j = 0; j < presensiRows.length; j++) {
     var rec = presensiRows[j];
@@ -874,6 +934,22 @@ function buildDashboardPayload_() {
     }
   }
 
+  // Ambil 25 pendaftar terbaru (dari paling baru) untuk spotlight nama di /layar
+  for (var k = presensiRows.length - 1; k >= 0 && recentAttendees.length < 25; k--) {
+    var r = presensiRows[k];
+    var rStatus = String(r["Status_Kehadiran"] || "").trim().toUpperCase();
+    if (rStatus !== "VALID") continue;
+    var rDept = String(r["Departemen"] || "Lainnya").trim();
+    recentAttendees.push({
+      id_presensi: String(r["ID_Presensi"] || ("REC-" + k)),
+      nama_lengkap: String(r["Nama_Lengkap"] || "").toUpperCase(),
+      departemen: rDept,
+      singkatan: deptAbbrevMap[rDept] || makeDefaultAbbrev_(rDept),
+      sesi: String(r["Sesi"] || "").trim(),
+      timestamp: String(r["Timestamp"] || "")
+    });
+  }
+
   var activeValidCount = sesiValidMap[cfg.sesi_aktif] ? Object.keys(sesiValidMap[cfg.sesi_aktif]).length : 0;
   var activeLuarCount = sesiLuarMap[cfg.sesi_aktif] ? Object.keys(sesiLuarMap[cfg.sesi_aktif]).length : 0;
 
@@ -890,7 +966,7 @@ function buildDashboardPayload_() {
       luar_lokasi: luarLokasi,
       total_terdaftar: totalTerdaftar,
       persentase: persen,
-      aktif: namaSesi === cfg.sesi_aktif
+      aktif: Boolean(sesiObj.aktif)
     };
   });
 
@@ -950,6 +1026,7 @@ function buildDashboardPayload_() {
     rekap_sesi: rekapSesi,
     rekap_departemen: rekapDepartemen,
     rekap_departemen_per_sesi: rekapDepartemenPerSesi,
+    recent_attendees: recentAttendees,
     sparkline: buildSparklinePoints_(presensiRows, cfg.sesi_aktif),
     server_time: new Date().toISOString()
   };
@@ -990,7 +1067,7 @@ function rowToReceipt_(rec) {
     timestamp: String(rec["Timestamp"] || ""),
     sesi: String(rec["Sesi"] || ""),
     id_peserta: String(rec["ID_Peserta"] || ""),
-    nama_lengkap: String(rec["Nama_Lengkap"] || ""),
+    nama_lengkap: String(rec["Nama_Lengkap"] || "").toUpperCase(),
     departemen: String(rec["Departemen"] || ""),
     nomor_wa: formatDisplayWa_(rec["Nomor_WA"]),
     jarak_meter: Number(rec["Jarak_Meter"] || 0),
@@ -1078,16 +1155,20 @@ function readConfigMap_() {
     }
   }
 
+  var rawSesiAktif = String(raw["sesi_aktif"] || DEFAULT_RUNDOWN_SESI[0].nama);
+
   var detailList = [];
   if (raw["daftar_sesi_json"]) {
     try {
       var parsed = JSON.parse(String(raw["daftar_sesi_json"]));
       if (Array.isArray(parsed) && parsed.length > 0) {
         detailList = parsed.map(function (item) {
+          var n = String(item.nama || "").trim();
           return {
-            nama: String(item.nama || "").trim(),
+            nama: n,
             waktu: String(item.waktu || "").trim(),
-            durasi_menit: Math.max(1, Number(item.durasi_menit || 30))
+            durasi_menit: Math.max(1, Number(item.durasi_menit || 30)),
+            aktif: item.aktif !== undefined ? Boolean(item.aktif) : (n === rawSesiAktif)
           };
         }).filter(function (item) { return item.nama.length > 0; });
       }
@@ -1099,7 +1180,8 @@ function readConfigMap_() {
   if (detailList.length === 0) {
     if (raw["daftar_sesi"]) {
       detailList = String(raw["daftar_sesi"]).split("|").map(function (s) {
-        return { nama: s.trim(), waktu: "", durasi_menit: 30 };
+        var n = s.trim();
+        return { nama: n, waktu: "", durasi_menit: 30, aktif: n === rawSesiAktif };
       }).filter(function (item) { return item.nama.length > 0; });
     } else {
       detailList = DEFAULT_RUNDOWN_SESI;
@@ -1128,7 +1210,8 @@ function readConfigMap_() {
   }
 
   var daftarSesi = detailList.map(function (s) { return s.nama; });
-  var sesiAktif = String(raw["sesi_aktif"] || daftarSesi[0] || DEFAULT_RUNDOWN_SESI[0].nama);
+  var firstActive = detailList.filter(function (s) { return s.aktif; })[0];
+  var sesiAktif = firstActive ? firstActive.nama : String(rawSesiAktif || daftarSesi[0]);
 
   return {
     nama_kegiatan: String(raw["nama_kegiatan"] || "Musyawarah Daerah V • DPD Wahdah Islamiyah Makassar"),
@@ -1189,12 +1272,11 @@ function normalizeWa_(input) {
   return digits;
 }
 
+/**
+ * Format akhir WA: 6285342576682 (tanpa spasi, tanda +, atau tanda hubung)
+ */
 function formatDisplayWa_(input) {
-  var norm = normalizeWa_(input);
-  if (norm.indexOf("62") === 0) {
-    return "0" + norm.substring(2);
-  }
-  return norm;
+  return normalizeWa_(input);
 }
 
 function haversineMeters_(lat1, lon1, lat2, lon2) {

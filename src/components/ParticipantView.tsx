@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Building2,
   Calendar,
   CheckCircle2,
-  Clock,
   Expand,
   Loader2,
+  Lock,
   MapPin,
+  Navigation,
+  Phone,
   RefreshCw,
-  Search,
   User,
   UserCheck,
   X,
@@ -31,7 +34,6 @@ import {
 } from '../services/presensiApi';
 import {
   calculateHaversineMeters,
-  computeCountdown,
   formatDateTimeId,
   formatDistanceId,
   normalizeWhatsApp,
@@ -55,6 +57,8 @@ interface ParticipantViewProps {
   cacheVersion: number;
 }
 
+type PublicStep = 'enter_wa' | 'presensi';
+
 export const ParticipantView: React.FC<ParticipantViewProps> = ({
   dashboard,
   onDashboardUpdate,
@@ -66,33 +70,39 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
   const flyerSrc = useMemo(() => resolvePublicAsset(DEFAULT_EVENT_FLYER), []);
   const [flyerModalOpen, setFlyerModalOpen] = useState(false);
 
-  // Sesi yang dipilih peserta (default otomatis mengikuti sesi aktif sekarang)
-  const [selectedSesi, setSelectedSesi] = useState<string>(config.sesi_aktif);
+  // Daftar sesi yang SEDANG AKTIF (bisa 1, 2, atau lebih secara bersamaan)
+  const activeSessions = useMemo(() => {
+    const activeList = config.daftar_sesi_detail.filter((s) => Boolean(s.aktif));
+    return activeList;
+  }, [config.daftar_sesi_detail]);
 
-  useEffect(() => {
-    setSelectedSesi(config.sesi_aktif);
-  }, [config.sesi_aktif]);
-
-  // Countdown tick setiap 1 detik
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const countdown = useMemo(
-    () => computeCountdown(config.sesi_berakhir_iso, nowMs),
-    [config.sesi_berakhir_iso, nowMs]
+  // Sesi aktif yang sedang dipilih peserta
+  const [selectedSesi, setSelectedSesi] = useState<string>(
+    () => activeSessions[0]?.nama || ''
   );
 
-  // State Identitas Peserta (Registrasi Awal: WA + Nama Lengkap + Pilih Departemen)
+  // Pastikan selectedSesi selalu merupakan salah satu sesi yang sedang aktif
+  useEffect(() => {
+    if (activeSessions.length === 0) {
+      setSelectedSesi('');
+      return;
+    }
+    const stillActive = activeSessions.some((s) => s.nama === selectedSesi);
+    if (!stillActive) {
+      setSelectedSesi(activeSessions[0].nama);
+    }
+  }, [activeSessions, selectedSesi]);
+
+  // Alur 2 Langkah: Step 1 (Input & Cek Nomor WA saja) -> Step 2 (Presensi)
+  const [step, setStep] = useState<PublicStep>('enter_wa');
   const [waInput, setWaInput] = useState('');
+  const [checkedWa, setCheckedWa] = useState('');
   const [namaInput, setNamaInput] = useState('');
   const [departemenInput, setDepartemenInput] = useState('');
   const [lockedParticipant, setLockedParticipant] = useState<Participant | null>(null);
   const [verifiedParticipant, setVerifiedParticipant] = useState<Participant | null>(null);
   const [checkingWa, setCheckingWa] = useState(false);
-  const [waNotice, setWaNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [waError, setWaError] = useState<string | null>(null);
   const [personalHistory, setPersonalHistory] = useState<ParticipantSessionRecord[]>([]);
 
   // State Presensi & Bukti Hadir
@@ -100,17 +110,25 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isDuplicateReceipt, setIsDuplicateReceipt] = useState(false);
 
-  // Sinkronkan identitas tersimpan & riwayat kehadiran pribadi dari HP + backend
+  // Sinkronkan identitas tersimpan di HP (jika peserta pernah hadir dari HP ini)
   useEffect(() => {
     const saved = getSavedParticipant();
     const localReceipts = getAllSavedReceipts();
 
     if (saved) {
-      setLockedParticipant(saved);
-      setVerifiedParticipant(saved);
-      setWaInput(saved.nomor_wa);
-      setNamaInput(saved.nama_lengkap);
-      setDepartemenInput(saved.departemen);
+      const normalizedSavedWa = normalizeWhatsApp(saved.nomor_wa);
+      const cleanSaved: Participant = {
+        ...saved,
+        nomor_wa: normalizedSavedWa || saved.nomor_wa,
+        nama_lengkap: saved.nama_lengkap.toUpperCase(),
+      };
+      setLockedParticipant(cleanSaved);
+      setVerifiedParticipant(cleanSaved);
+      setWaInput(cleanSaved.nomor_wa);
+      setCheckedWa(cleanSaved.nomor_wa);
+      setNamaInput(cleanSaved.nama_lengkap);
+      setDepartemenInput(cleanSaved.departemen);
+      setStep('presensi');
 
       const initialHistory: ParticipantSessionRecord[] = config.daftar_sesi.map((s) => {
         const rec = localReceipts[s] || null;
@@ -123,8 +141,12 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       });
       setPersonalHistory(initialHistory);
 
-      void checkParticipant(saved.nomor_wa, deviceId, config.sesi_aktif)
+      void checkParticipant(cleanSaved.nomor_wa, deviceId, config.sesi_aktif)
         .then((res) => {
+          if (res.ok && res.peserta) {
+            setLockedParticipant(res.peserta);
+            setVerifiedParticipant(res.peserta);
+          }
           if (res.ok && res.riwayat_peserta) {
             setPersonalHistory(res.riwayat_peserta);
             res.riwayat_peserta.forEach((item) => {
@@ -139,18 +161,21 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       setLockedParticipant(null);
       setVerifiedParticipant(null);
       setWaInput('');
+      setCheckedWa('');
       setNamaInput('');
       setDepartemenInput('');
       setPersonalHistory([]);
+      setStep('enter_wa');
     }
 
     setIsDuplicateReceipt(false);
-    setWaNotice(null);
+    setWaError(null);
     setSubmitError(null);
   }, [config.daftar_sesi, config.sesi_aktif, deviceId, cacheVersion]);
 
-  // Bukti kehadiran untuk sesi yang sedang dipilih
+  // Bukti kehadiran untuk sesi aktif yang sedang dipilih
   const activeSessionReceipt: AttendanceReceipt | null = useMemo(() => {
+    if (!selectedSesi) return null;
     const match = personalHistory.find((h) => h.sesi === selectedSesi);
     return match?.receipt || null;
   }, [personalHistory, selectedSesi]);
@@ -203,7 +228,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
       setGps((prev) => ({
         ...prev,
         status: 'error',
-        errorMessage: 'HP ini belum mengaktifkan layanan lokasi.',
+        errorMessage: 'Layanan lokasi belum aktif pada HP Anda.',
       }));
       return;
     }
@@ -224,12 +249,12 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
         );
       },
       (err) => {
-        let msg = 'Lokasi belum terbaca. Pastikan izin lokasi pada HP Anda aktif.';
+        let msg = 'Lokasi belum aktif. Silakan aktifkan lokasi pada HP Anda lalu tekan tombol Aktifkan Lokasi.';
         if (err.code === err.PERMISSION_DENIED) {
           msg =
-            'Izin lokasi belum diizinkan. Mohon aktifkan izin lokasi agar kehadiran di lokasi acara dapat dikenali.';
+            'Izin lokasi belum diizinkan. Aktifkan izin lokasi pada browser/HP Anda lalu tekan tombol Aktifkan Lokasi.';
         } else if (err.code === err.TIMEOUT) {
-          msg = 'Pencarian lokasi terlalu lama. Tekan tombol Perbarui Lokasi untuk mencoba lagi.';
+          msg = 'Lokasi belum terbaca. Pastikan layanan lokasi HP aktif lalu tekan tombol Aktifkan Lokasi.';
         }
         setGps((prev) => ({
           ...prev,
@@ -245,6 +270,7 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     );
   }, [applyCoordinates]);
 
+  // Coba deteksi lokasi otomatis saat halaman dibuka
   useEffect(() => {
     requestLocation();
   }, [requestLocation]);
@@ -274,77 +300,111 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     }
   };
 
-  // Cek Nomor WA (Opsional jika sudah terdaftar sebelumnya -> auto-isi Nama & Departemen)
-  const handleCheckWa = async (overrideWa?: string) => {
-    const targetWa = (overrideWa ?? waInput).trim();
-    if (!targetWa) {
-      setWaNotice({ type: 'error', text: 'Masukkan Nomor WhatsApp Anda terlebih dahulu.' });
+  // Pratinjau format akhir Nomor WA: 6285342576682 (tanpa spasi, +, -)
+  const formattedWaPreview = useMemo(() => normalizeWhatsApp(waInput), [waInput]);
+
+  // LANGKAH 1: Cek Nomor WA -> Jika ada ambil data (tidak bisa diedit), jika belum ada isi manual
+  const handleCheckWaStep = async (e?: React.FormEvent, overrideWa?: string) => {
+    if (e) e.preventDefault();
+    const rawWa = (overrideWa ?? waInput).trim();
+    const cleanWa = normalizeWhatsApp(rawWa);
+
+    if (cleanWa.length < 9) {
+      setWaError('Masukkan Nomor WhatsApp yang valid (minimal 9 digit).');
       return;
     }
 
     setCheckingWa(true);
-    setWaNotice(null);
+    setWaError(null);
     setSubmitError(null);
     setIsDuplicateReceipt(false);
 
     try {
-      const res = await checkParticipant(targetWa, deviceId, selectedSesi);
-      if (!res.ok || !res.peserta) {
-        setVerifiedParticipant(null);
-        setPersonalHistory([]);
+      const res = await checkParticipant(cleanWa, deviceId, selectedSesi || config.sesi_aktif);
+
+      if (!res.ok) {
         if (res.code === 'NOT_FOUND') {
-          setWaNotice({
-            type: 'info',
-            text: 'Nomor WA baru. Silakan isi Nama Lengkap dan pilih Departemen di bawah lalu tekan Konfirmasi Hadir.',
-          });
-        } else {
-          setWaNotice({
-            type: 'error',
-            text: res.error || 'Nomor WhatsApp tidak dapat digunakan.',
-          });
+          // Nomor WA belum terdaftar -> buka langkah presensi untuk isi nama (auto-capslock) & departemen manual
+          setVerifiedParticipant(null);
+          setCheckedWa(cleanWa);
+          setWaInput(cleanWa);
+          setNamaInput('');
+          setDepartemenInput('');
+          setPersonalHistory([]);
+          setStep('presensi');
+          return;
         }
+
+        // Error lain seperti DEVICE_MISMATCH
+        setWaError(res.error || 'Nomor WhatsApp tidak dapat digunakan pada HP ini.');
         return;
       }
 
-      setVerifiedParticipant(res.peserta);
-      setWaInput(res.peserta.nomor_wa);
-      setNamaInput(res.peserta.nama_lengkap);
-      setDepartemenInput(res.peserta.departemen);
+      if (res.peserta) {
+        const cleanPeserta: Participant = {
+          ...res.peserta,
+          nomor_wa: normalizeWhatsApp(res.peserta.nomor_wa) || cleanWa,
+          nama_lengkap: res.peserta.nama_lengkap.toUpperCase(),
+        };
+        setVerifiedParticipant(cleanPeserta);
+        setCheckedWa(cleanPeserta.nomor_wa);
+        setWaInput(cleanPeserta.nomor_wa);
+        setNamaInput(cleanPeserta.nama_lengkap);
+        setDepartemenInput(cleanPeserta.departemen);
 
-      if (res.riwayat_peserta) {
-        setPersonalHistory(res.riwayat_peserta);
-        res.riwayat_peserta.forEach((item) => {
-          if (item.receipt) saveReceiptLocal(item.receipt);
-        });
-      }
+        if (res.riwayat_peserta) {
+          setPersonalHistory(res.riwayat_peserta);
+          res.riwayat_peserta.forEach((item) => {
+            if (item.receipt) saveReceiptLocal(item.receipt);
+          });
+        } else {
+          setPersonalHistory([]);
+        }
 
-      if (res.sudah_presensi && res.bukti_presensi) {
-        saveParticipantLocal(res.peserta);
-        saveReceiptLocal(res.bukti_presensi);
-        setLockedParticipant(res.peserta);
-        setIsDuplicateReceipt(true);
+        if (res.sudah_presensi && res.bukti_presensi) {
+          saveParticipantLocal(cleanPeserta);
+          saveReceiptLocal(res.bukti_presensi);
+          setLockedParticipant(cleanPeserta);
+          setIsDuplicateReceipt(true);
+        }
+
+        // Buka langkah presensi dengan data peserta terkunci (tidak bisa diedit)
+        setStep('presensi');
       }
     } catch {
-      setWaNotice({
-        type: 'error',
-        text: 'Kendala koneksi saat memeriksa nomor WhatsApp. Silakan coba lagi.',
-      });
+      setWaError('Kendala koneksi saat memeriksa nomor WhatsApp. Silakan coba lagi.');
     } finally {
       setCheckingWa(false);
     }
   };
 
-  // Kirim Kehadiran (Registrasi otomatis jika peserta baru: WA + Nama + Departemen)
+  // Kembali ke Step 1 (Hanya jika peserta belum terkunci di HP ini)
+  const handleBackToWaStep = () => {
+    if (lockedParticipant) return;
+    setStep('enter_wa');
+    setVerifiedParticipant(null);
+    setPersonalHistory([]);
+    setSubmitError(null);
+    setWaError(null);
+    setIsDuplicateReceipt(false);
+  };
+
+  // LANGKAH 2: Kirim Kehadiran pada Sesi Aktif yang Dipilih
   const handleSubmitPresensi = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
+    if (!selectedSesi || !activeSessions.some((s) => s.nama === selectedSesi)) {
+      setSubmitError('Pilih sesi yang sedang aktif terlebih dahulu.');
+      return;
+    }
+
     const activePerson = lockedParticipant || verifiedParticipant;
-    const finalWa = (activePerson?.nomor_wa || waInput).trim();
-    const finalNama = (activePerson?.nama_lengkap || namaInput).trim();
+    const finalWa = normalizeWhatsApp(activePerson?.nomor_wa || checkedWa || waInput);
+    const finalNama = (activePerson?.nama_lengkap || namaInput).trim().toUpperCase();
     const finalDept = (activePerson?.departemen || departemenInput).trim();
 
-    if (normalizeWhatsApp(finalWa).length < 9) {
-      setSubmitError('Masukkan Nomor WhatsApp yang valid (minimal 9 digit).');
+    if (finalWa.length < 9) {
+      setSubmitError('Nomor WhatsApp tidak valid.');
       return;
     }
     if (!finalNama) {
@@ -390,26 +450,35 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
         return;
       }
 
-      const confirmedParticipant: Participant = res.peserta || {
-        id_peserta: res.bukti_presensi.id_peserta,
-        nama_lengkap: res.bukti_presensi.nama_lengkap,
-        departemen: res.bukti_presensi.departemen,
-        nomor_wa: res.bukti_presensi.nomor_wa,
-        device_locked: true,
-      };
+      const confirmedParticipant: Participant = res.peserta
+        ? {
+            ...res.peserta,
+            nomor_wa: normalizeWhatsApp(res.peserta.nomor_wa) || finalWa,
+            nama_lengkap: res.peserta.nama_lengkap.toUpperCase(),
+          }
+        : {
+            id_peserta: res.bukti_presensi.id_peserta,
+            nama_lengkap: res.bukti_presensi.nama_lengkap.toUpperCase(),
+            departemen: res.bukti_presensi.departemen,
+            nomor_wa: normalizeWhatsApp(res.bukti_presensi.nomor_wa) || finalWa,
+            device_locked: true,
+          };
 
       saveParticipantLocal(confirmedParticipant);
       saveReceiptLocal(res.bukti_presensi);
       setLockedParticipant(confirmedParticipant);
       setVerifiedParticipant(confirmedParticipant);
+      setCheckedWa(confirmedParticipant.nomor_wa);
       setWaInput(confirmedParticipant.nomor_wa);
       setNamaInput(confirmedParticipant.nama_lengkap);
       setDepartemenInput(confirmedParticipant.departemen);
-      setWaNotice(null);
       setIsDuplicateReceipt(Boolean(res.duplicate));
 
       if (res.riwayat_peserta) {
         setPersonalHistory(res.riwayat_peserta);
+        res.riwayat_peserta.forEach((item) => {
+          if (item.receipt) saveReceiptLocal(item.receipt);
+        });
       } else {
         setPersonalHistory((prev) =>
           config.daftar_sesi.map((s) => {
@@ -460,15 +529,16 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
     return { hadirSah, totalSesi, persentase };
   }, [activeParticipant, config.daftar_sesi.length, personalHistory]);
 
-  const canSubmitForm = Boolean(
-    activeParticipant ||
-      (normalizeWhatsApp(waInput).length >= 9 && namaInput.trim().length > 0 && departemenInput)
+  const canSubmitPresensi = Boolean(
+    selectedSesi &&
+      activeSessions.some((s) => s.nama === selectedSesi) &&
+      (activeParticipant || (namaInput.trim().length > 0 && departemenInput))
   );
 
   return (
     <div className="min-h-screen flex flex-col">
       {/* Header Bersih Musyawarah Daerah V */}
-      <header className="w-full max-w-4xl mx-auto px-4 pt-6 pb-4 sm:px-6">
+      <header className="w-full max-w-3xl mx-auto px-4 pt-6 pb-4 sm:px-6">
         <div className="bento-card-elevated rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
@@ -511,7 +581,9 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
               <MapPin className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
               <span>{EVENT_META.venue}</span>
             </span>
-            <span aria-hidden="true" className="text-[#A8C4CE]">·</span>
+            <span aria-hidden="true" className="text-[#A8C4CE]">
+              ·
+            </span>
             <span className="inline-flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
               <span>{EVENT_META.dateLabel}</span>
@@ -520,495 +592,558 @@ export const ParticipantView: React.FC<ParticipantViewProps> = ({
         </div>
       </header>
 
-      {/* Konten Utama: Langsung Presensi & Pilih Sesi + Rekap Kehadiran Per Pleno */}
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 pb-10 sm:px-6 space-y-5">
-        {/* BAGIAN 1: FORM PRESENSI LANGSUNG & PILIH SESI AKTIF */}
-        <section className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5">
-          {/* Baris Pilih Sesi Aktif + Sisa Waktu */}
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E3EFF3]">
-            <div className="flex-1 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="pilih-sesi-presensi"
-                  className="text-xs font-bold uppercase tracking-wider text-[#0F7B8E]"
-                >
-                  Pilih Sesi / Pleno
-                </label>
-                {selectedSesi === config.sesi_aktif ? (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-live-dot" />
-                    <span>Sesi Sedang Berlangsung</span>
-                  </span>
+      {/* Konten Utama */}
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 pb-10 sm:px-6 space-y-5">
+        {/* PANDUAN AKTIFKAN LOKASI: HANYA TAMPIL JIKA LOKASI BELUM AKTIF.
+            JIKA LOKASI SUDAH AKTIF (gps.status === 'ready'), OTOMATIS HILANG & LANGSUNG LANJUT */}
+        {gps.status !== 'ready' ? (
+          <section className="rounded-2xl bg-amber-50/95 border border-amber-300 p-4 sm:p-5 space-y-3 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0">
+                {gps.status === 'loading' ? (
+                  <Loader2 className="w-5 h-5 text-amber-700 animate-spin" />
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSesi(config.sesi_aktif)}
-                    className="text-[11px] font-bold text-[#F97316] hover:underline cursor-pointer"
-                  >
-                    Kembali ke sesi aktif
-                  </button>
+                  <Navigation className="w-5 h-5 text-amber-700" />
                 )}
               </div>
-
-              <select
-                id="pilih-sesi-presensi"
-                value={selectedSesi}
-                onChange={(e) => {
-                  setSelectedSesi(e.target.value);
-                  setIsDuplicateReceipt(false);
-                  setSubmitError(null);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-xl bg-[#F6FBFC] border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm sm:text-base font-bold text-[#0F2C35] focus:outline-none cursor-pointer"
-              >
-                {config.daftar_sesi.map((sesi) => (
-                  <option key={sesi} value={sesi}>
-                    {sesi}
-                    {sesi === config.sesi_aktif ? ' (Sedang Berlangsung)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:text-right shrink-0 bg-[#F6FBFC] border border-[#DCEBF0] rounded-xl px-4 py-2.5">
-              <p className="text-[11px] font-semibold text-[#567682] flex items-center sm:justify-end gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
-                <span>{countdown.isExpired ? 'Waktu sesi selesai' : 'Sisa waktu sesi aktif'}</span>
-              </p>
-              <p
-                className={`tabular-nums text-xl sm:text-2xl font-extrabold tracking-wide mt-0.5 ${
-                  countdown.isCritical
-                    ? 'text-red-600'
-                    : countdown.isWarning
-                      ? 'text-amber-600'
-                      : 'text-[#0F7B8E]'
-                }`}
-              >
-                {countdown.formatted}
-              </p>
-            </div>
-          </div>
-
-          {/* Status Lokasi Ringkas (Jika di dalam radius -> TIDAK tampilkan jarak meter) */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-[#0F7B8E] shrink-0" />
-                <span>Lokasi Kehadiran</span>
-              </span>
-              <button
-                type="button"
-                onClick={requestLocation}
-                disabled={gps.status === 'loading'}
-                className="text-xs font-semibold text-[#0F7B8E] hover:text-[#0A5D6C] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 shrink-0 ${gps.status === 'loading' ? 'animate-spin' : ''}`}
-                />
-                <span>Perbarui Lokasi</span>
-              </button>
-            </div>
-
-            {gps.status === 'loading' || gps.status === 'idle' ? (
-              <div className="rounded-xl bg-[#F4FAFC] border border-[#DCEBF0] px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-[#4C6B76]">
-                <Loader2 className="w-4 h-4 text-[#0F7B8E] animate-spin shrink-0" />
-                <span>Sedang memastikan lokasi Anda...</span>
+              <div className="space-y-1 min-w-0 flex-1">
+                <h2 className="text-sm font-extrabold text-amber-950">
+                  {gps.status === 'loading'
+                    ? 'Memeriksa Lokasi Anda...'
+                    : 'Aktifkan Lokasi Sebelum Mengisi Daftar Hadir'}
+                </h2>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  {gps.status === 'loading'
+                    ? 'Mohon izinkan permintaan akses lokasi yang muncul pada layar HP Anda agar kehadiran di tempat acara tercatat sah.'
+                    : gps.errorMessage ||
+                      'Mohon nyalakan layanan lokasi pada HP Anda dan pilih Izinkan agar kehadiran di tempat acara tercatat sah.'}
+                </p>
               </div>
-            ) : null}
+            </div>
 
-            {gps.status === 'error' ? (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 space-y-2.5">
-                <div className="flex items-start gap-2 text-xs text-amber-900 leading-relaxed">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>{gps.errorMessage}</span>
-                </div>
+            {gps.status !== 'loading' ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={requestLocation}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F7B8E] hover:bg-[#0B6677] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition shadow-sm"
+                >
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>Aktifkan Lokasi</span>
+                </button>
+
                 {demoMode ? (
-                  <div className="flex flex-wrap gap-2">
+                  <>
                     <button
                       type="button"
                       onClick={() => simulateLocationPreset('inside')}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer hover:bg-emerald-700 transition"
+                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition"
                     >
-                      Coba Posisi di Lokasi Acara
+                      Coba di Lokasi Acara
                     </button>
                     <button
                       type="button"
                       onClick={() => simulateLocationPreset('outside')}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-semibold cursor-pointer hover:bg-amber-600 transition"
+                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer transition"
                     >
-                      Coba Posisi di Luar Acara
+                      Coba di Luar Lokasi
                     </button>
-                  </div>
+                  </>
                 ) : null}
               </div>
             ) : null}
+          </section>
+        ) : null}
 
-            {gps.status === 'ready' && gps.distanceMeters !== null ? (
+        {/* ============================================================
+            LANGKAH 1: TAMPILAN AWAL HANYA INPUT NOMOR WHATSAPP SAJA
+           ============================================================ */}
+        {step === 'enter_wa' ? (
+          <section className="bento-card-elevated rounded-2xl p-5 sm:p-7 space-y-5">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#0F7B8E]">
+                <Phone className="w-4 h-4 shrink-0" />
+                <span>Langkah 1 · Cek Nomor WhatsApp</span>
+              </div>
+              <h2 className="text-lg sm:text-xl font-black text-[#0F2C35]">
+                Masukkan Nomor WhatsApp Anda
+              </h2>
+              <p className="text-xs sm:text-sm text-[#567682] leading-relaxed">
+                Ketik nomor WhatsApp aktif Anda untuk melanjutkan ke halaman daftar hadir.
+              </p>
+            </div>
+
+            <form onSubmit={(e) => void handleCheckWaStep(e)} className="space-y-4">
               <div className="space-y-2">
-                {isInsideRadius ? (
-                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs sm:text-sm font-bold text-emerald-800 flex items-center gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Anda berada di lokasi kegiatan</span>
-                  </div>
-                ) : isOutsideRadius ? (
-                  <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5 leading-relaxed">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      Anda berada di luar area kegiatan (jarak Anda:{' '}
-                      <strong className="tabular-nums">
-                        {formatDistanceId(gps.distanceMeters)}
-                      </strong>
-                      , batas <strong className="tabular-nums">{config.radius_meter} m</strong>).
-                      Harap mendekat ke lokasi acara. Jika tetap mengisi daftar hadir sekarang,
-                      catatan tetap masuk namun belum terhitung sebagai hadir sah.
+                <label
+                  htmlFor="input-wa-awal"
+                  className="block text-xs font-bold text-[#0F2C35]"
+                >
+                  Nomor WhatsApp
+                </label>
+                <input
+                  id="input-wa-awal"
+                  type="tel"
+                  inputMode="tel"
+                  autoFocus
+                  value={waInput}
+                  onChange={(e) => {
+                    setWaInput(e.target.value);
+                    setWaError(null);
+                  }}
+                  placeholder="Contoh: 085342576682 atau 6285342576682"
+                  className="w-full min-h-[52px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-base font-bold tabular-nums text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none transition"
+                />
+                {formattedWaPreview.length >= 4 ? (
+                  <p className="text-[11px] text-[#567682] px-1">
+                    Format tercatat:{' '}
+                    <span className="font-extrabold text-[#0F7B8E] tabular-nums">
+                      {formattedWaPreview}
                     </span>
-                  </div>
-                ) : null}
-
-                {gps.region ? (
-                  <p className="text-xs text-[#506F7A] px-1 leading-relaxed">
-                    Wilayah terdeteksi: Kel./Desa{' '}
-                    <span className="font-semibold text-[#0F2C35]">{gps.region.desaKelurahan}</span>,
-                    Kec. <span className="font-semibold text-[#0F2C35]">{gps.region.kecamatan}</span>,{' '}
-                    <span className="font-semibold text-[#0F2C35]">{gps.region.kabupatenKota}</span>,{' '}
-                    <span className="font-semibold text-[#0F2C35]">{gps.region.provinsi}</span>
                   </p>
                 ) : null}
-
-                {demoMode ? (
-                  <div className="flex flex-wrap items-center gap-2 px-1 pt-0.5 text-[11px] text-[#567682]">
-                    <span>Uji lokasi:</span>
-                    <button
-                      type="button"
-                      onClick={() => simulateLocationPreset('inside')}
-                      className="text-emerald-700 font-semibold underline underline-offset-2 cursor-pointer"
-                    >
-                      Di Lokasi Acara
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => simulateLocationPreset('outside')}
-                      className="text-amber-700 font-semibold underline underline-offset-2 cursor-pointer"
-                    >
-                      Di Luar Lokasi
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Jika sudah hadir di sesi yang dipilih -> tampilkan Bukti Kehadiran */}
-          {activeSessionReceipt ? (
-            <AttendanceReceiptCard
-              receipt={activeSessionReceipt}
-              config={config}
-              isDuplicateMessage={isDuplicateReceipt}
-            />
-          ) : (
-            <form
-              onSubmit={(e) => void handleSubmitPresensi(e)}
-              className="space-y-4 pt-3 border-t border-[#E3EFF3]"
-            >
-              {/* 1. Input Nomor WhatsApp */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <label
-                    htmlFor="input-wa-peserta"
-                    className="text-xs font-bold text-[#0F2C35]"
-                  >
-                    Nomor WhatsApp Peserta
-                  </label>
-                  {lockedParticipant ? (
-                    <span className="text-[11px] font-bold text-emerald-700">
-                      Identitas Anda Tersimpan di HP Ini
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <input
-                    id="input-wa-peserta"
-                    type="tel"
-                    inputMode="tel"
-                    value={waInput}
-                    readOnly={Boolean(lockedParticipant)}
-                    onChange={(e) => {
-                      setWaInput(e.target.value);
-                      setWaNotice(null);
-                      setSubmitError(null);
-                      if (verifiedParticipant && !lockedParticipant) {
-                        setVerifiedParticipant(null);
-                        setPersonalHistory([]);
-                      }
-                    }}
-                    placeholder="Masukkan nomor WhatsApp (contoh: 081234567890)"
-                    className={`flex-1 min-h-[48px] px-4 rounded-xl border text-sm font-semibold tabular-nums text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none transition ${
-                      lockedParticipant
-                        ? 'bg-[#F1F8FA] border-emerald-300 text-[#0F2C35] cursor-not-allowed'
-                        : 'bg-white border-[#C6DEE6] focus:border-[#0F7B8E]'
-                    }`}
-                  />
-
-                  {!lockedParticipant ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleCheckWa()}
-                      disabled={checkingWa || !waInput.trim()}
-                      className="min-h-[48px] px-4 rounded-xl bg-[#F3F9FB] hover:bg-[#E4F2F6] border border-[#CBE0E7] text-xs sm:text-sm font-bold text-[#0F7B8E] flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition cursor-pointer disabled:opacity-50"
-                    >
-                      {checkingWa ? (
-                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                      ) : (
-                        <Search className="w-4 h-4 shrink-0" />
-                      )}
-                      <span>Cek Nomor</span>
-                    </button>
-                  ) : null}
-                </div>
-
-                {demoMode && !lockedParticipant && !verifiedParticipant ? (
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#567682]">
-                    <span>Nomor contoh (atau ketik nomor baru Anda):</span>
-                    {DEMO_SAMPLE_WA_NUMBERS.map((sample) => (
-                      <button
-                        key={sample.wa}
-                        type="button"
-                        onClick={() => {
-                          setWaInput(sample.wa);
-                          void handleCheckWa(sample.wa);
-                        }}
-                        className="tabular-nums font-bold text-[#0F7B8E] hover:text-[#F97316] underline underline-offset-2 cursor-pointer"
-                      >
-                        {sample.wa}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                {waNotice ? (
-                  <div
-                    className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-start gap-2 border ${
-                      waNotice.type === 'error'
-                        ? 'bg-red-50 border-red-200 text-red-800'
-                        : 'bg-[#F2FAFC] border-[#CBE0E7] text-[#0F2C35]'
-                    }`}
-                  >
-                    {waNotice.type === 'error' ? (
-                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4 text-[#0F7B8E] shrink-0 mt-0.5" />
-                    )}
-                    <span>{waNotice.text}</span>
-                  </div>
-                ) : null}
               </div>
 
-              {/* 2. Jika sudah terverifikasi/terkunci -> tampilkan ringkasan identitas.
-                     Jika registrasi pertama kali -> input Nama Lengkap & Pilih Departemen langsung! */}
-              {activeParticipant ? (
-                <div className="rounded-xl bg-[#F4FAFC] border border-[#D4E7EE] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-0.5 min-w-0">
-                    <p className="text-[11px] font-semibold text-[#567682]">Nama Peserta</p>
-                    <p className="text-base font-extrabold text-[#0F2C35] leading-snug">
-                      {activeParticipant.nama_lengkap}
-                    </p>
-                  </div>
-                  <div className="sm:text-right space-y-0.5">
-                    <p className="text-[11px] font-semibold text-[#567682] flex items-center sm:justify-end gap-1">
-                      <Building2 className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
-                      <span>Departemen</span>
-                    </p>
-                    <p className="text-xs sm:text-sm font-bold text-[#0E6474]">
-                      {activeParticipant.departemen}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="input-nama-peserta"
-                      className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5"
-                    >
-                      <User className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
-                      <span>Nama Lengkap</span>
-                    </label>
-                    <input
-                      id="input-nama-peserta"
-                      type="text"
-                      value={namaInput}
-                      onChange={(e) => {
-                        setNamaInput(e.target.value);
-                        setSubmitError(null);
+              {demoMode ? (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#567682]">
+                  <span>Nomor contoh:</span>
+                  {DEMO_SAMPLE_WA_NUMBERS.map((sample) => (
+                    <button
+                      key={sample.wa}
+                      type="button"
+                      onClick={() => {
+                        setWaInput(sample.wa);
+                        void handleCheckWaStep(undefined, sample.wa);
                       }}
-                      placeholder="Masukkan nama lengkap Anda"
-                      className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="pilih-departemen-peserta"
-                      className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5"
+                      className="tabular-nums font-bold text-[#0F7B8E] hover:text-[#F97316] underline underline-offset-2 cursor-pointer"
                     >
-                      <Building2 className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
-                      <span>Pilih Departemen</span>
-                    </label>
-                    <select
-                      id="pilih-departemen-peserta"
-                      value={departemenInput}
-                      onChange={(e) => {
-                        setDepartemenInput(e.target.value);
-                        setSubmitError(null);
-                      }}
-                      className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold text-[#0F2C35] focus:outline-none cursor-pointer"
-                    >
-                      <option value="">-- Pilih Departemen --</option>
-                      {config.daftar_departemen.map((dept) => (
-                        <option key={dept.nama} value={dept.nama}>
-                          {dept.nama}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {submitError ? (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{submitError}</span>
+                      {sample.wa}
+                    </button>
+                  ))}
                 </div>
               ) : null}
 
-              {/* Tombol Konfirmasi Hadir Full-Width (Tetap Aktif walau di luar radius) */}
+              {waError ? (
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{waError}</span>
+                </div>
+              ) : null}
+
               <button
                 type="submit"
-                disabled={submitting || !canSubmitForm}
+                disabled={checkingWa || formattedWaPreview.length < 9}
                 className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#0E7490] hover:brightness-105 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base tracking-wide shadow-lg shadow-teal-900/15 flex items-center justify-center gap-2.5 transition cursor-pointer disabled:opacity-50"
               >
-                {submitting ? (
+                {checkingWa ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-                    <span>MENCATAT KEHADIRAN...</span>
+                    <span>MEMERIKSA NOMOR WHATSAPP...</span>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-5 h-5 shrink-0" />
-                    <span className="truncate">
-                      KONFIRMASI HADIR • {selectedSesi.toUpperCase()}
-                    </span>
+                    <span>LANJUTKAN PRESENSI</span>
+                    <ArrowRight className="w-5 h-5 shrink-0" />
                   </>
                 )}
               </button>
             </form>
-          )}
-        </section>
+          </section>
+        ) : null}
 
-        {/* BAGIAN 2: REKAP KEHADIRAN PESERTA DI SETIAP PLENO & PERSENTASENYA */}
-        <section className="bento-card rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h2 className="text-base sm:text-lg font-extrabold text-[#0F2C35] flex items-center gap-2">
-                <UserCheck className="w-5 h-5 text-[#F97316] shrink-0" />
-                <span>
-                  {activeParticipant
-                    ? 'Rekap Kehadiran Anda di Setiap Pleno'
-                    : 'Rekap Kehadiran Setiap Pleno'}
-                </span>
-              </h2>
-              <p className="text-xs text-[#567682] leading-relaxed">
-                {activeParticipant
-                  ? `Anda tercatat hadir sah pada ${personalStats.hadirSah} dari ${personalStats.totalSesi} sesi Musda V.`
-                  : 'Isi data kehadiran Anda di atas untuk melihat catatan kehadiran pribadi di setiap pleno.'}
-              </p>
-            </div>
+        {/* ============================================================
+            LANGKAH 2: HALAMAN PRESENSI (DATA TERKUNCI JIKA SUDAH ADA /
+            ISI MANUAL AUTO-CAPSLOCK JIKA BARU + PILIH SESI AKTIF SAJA)
+           ============================================================ */}
+        {step === 'presensi' ? (
+          <>
+            <section className="bento-card-elevated rounded-2xl p-5 sm:p-6 space-y-5">
+              {/* Baris Nomor WA + Tombol Ganti Nomor (jika belum terkunci) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#E3EFF3]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF8FA] border border-[#CBE0E7] flex items-center justify-center shrink-0">
+                    <Phone className="w-4 h-4 text-[#0F7B8E]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-[#567682]">Nomor WhatsApp</p>
+                    <p className="text-sm sm:text-base font-extrabold text-[#0F2C35] tabular-nums truncate">
+                      {activeParticipant?.nomor_wa || checkedWa}
+                    </p>
+                  </div>
+                </div>
 
-            <CircularProgressRing
-              percentage={
-                activeParticipant ? personalStats.persentase : dashboard.persentase_sesi_aktif
-              }
-              size={78}
-              strokeWidth={7}
-              label={activeParticipant ? 'Anda' : 'Aktif'}
-            />
-          </div>
+                {!lockedParticipant ? (
+                  <button
+                    type="button"
+                    onClick={handleBackToWaStep}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4FAFC] hover:bg-[#E5F2F6] border border-[#CBE0E7] text-xs font-bold text-[#0F7B8E] inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ganti Nomor</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>Data Terkunci</span>
+                  </span>
+                )}
+              </div>
 
-          <div className="divide-y divide-[#E4EFF3] border-t border-[#E4EFF3]">
-            {dashboard.rekap_sesi.map((sesiRecap) => {
-              const myRecord = personalHistory.find((h) => h.sesi === sesiRecap.nama);
-              const myStatus = myRecord?.status || 'BELUM HADIR';
-              const isSelected = selectedSesi === sesiRecap.nama;
-
-              return (
-                <button
-                  key={sesiRecap.nama}
-                  type="button"
-                  onClick={() => setSelectedSesi(sesiRecap.nama)}
-                  className={`w-full py-3.5 px-2.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition cursor-pointer rounded-xl ${
-                    isSelected ? 'bg-[#F1F9FB]' : 'hover:bg-[#F7FBFC]'
-                  }`}
-                >
-                  <div className="min-w-0 space-y-1 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-bold text-[#0F2C35]">{sesiRecap.nama}</span>
-                      {sesiRecap.aktif ? (
-                        <span className="text-[11px] font-bold text-[#F97316]">
-                          · Sedang Berlangsung
-                        </span>
-                      ) : null}
+              {/* Informasi Identitas Peserta:
+                  - Jika nomor WA sudah terdaftar -> tampilkan read-only (tidak bisa diedit lagi)
+                  - Jika nomor WA baru -> isi Nama Lengkap (AUTO-CAPSLOCK) & Pilih Departemen */}
+              {activeParticipant ? (
+                <div className="rounded-xl bg-[#F4FAFC] border border-[#D4E7EE] p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-[11px] font-semibold text-[#567682]">Nama Lengkap</p>
+                      <p className="text-base font-extrabold text-[#0F2C35] leading-snug uppercase">
+                        {activeParticipant.nama_lengkap}
+                      </p>
                     </div>
-
-                    <div className="flex items-center gap-3 text-xs text-[#567682] flex-wrap">
-                      {sesiRecap.waktu ? (
-                        <span className="tabular-nums font-medium">{sesiRecap.waktu} WITA ·</span>
-                      ) : null}
-                      <span className="tabular-nums font-semibold text-[#0F7B8E]">
-                        Kehadiran pleno: {sesiRecap.persentase.toFixed(0)}% ({sesiRecap.hadir_valid}/
-                        {sesiRecap.total_terdaftar})
-                      </span>
-                      {myRecord?.timestamp ? (
-                        <span className="tabular-nums text-[11px] text-[#567682]">
-                          · Hadir {formatDateTimeId(myRecord.timestamp)}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <div className="w-full max-w-xs h-1.5 rounded-full bg-[#E3EFF3] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#10B981] to-[#0F7B8E]"
-                        style={{ width: `${Math.min(100, sesiRecap.persentase)}%` }}
-                      />
+                    <div className="sm:text-right space-y-0.5">
+                      <p className="text-[11px] font-semibold text-[#567682] flex items-center sm:justify-end gap-1">
+                        <Building2 className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
+                        <span>Departemen</span>
+                      </p>
+                      <p className="text-xs sm:text-sm font-bold text-[#0E6474]">
+                        {activeParticipant.departemen}
+                      </p>
                     </div>
                   </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="rounded-xl bg-[#F2FAFC] border border-[#CBE0E7] px-3.5 py-2.5 text-xs font-medium text-[#0F2C35]">
+                    Nomor WhatsApp belum terdaftar. Silakan lengkapi Nama Lengkap dan pilih
+                    Departemen Anda di bawah ini.
+                  </div>
 
-                  {activeParticipant ? (
-                    <div className="shrink-0">
-                      {myStatus === 'VALID' ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>Hadir Sah</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="input-nama-peserta"
+                        className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5"
+                      >
+                        <User className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
+                        <span>Nama Lengkap</span>
+                      </label>
+                      <input
+                        id="input-nama-peserta"
+                        type="text"
+                        autoCapitalize="characters"
+                        value={namaInput}
+                        onChange={(e) => {
+                          setNamaInput(e.target.value.toUpperCase());
+                          setSubmitError(null);
+                        }}
+                        placeholder="MASUKKAN NAMA LENGKAP ANDA"
+                        className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-bold uppercase text-[#0F2C35] placeholder:text-[#8BA6B0] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="pilih-departemen-peserta"
+                        className="text-xs font-bold text-[#0F2C35] flex items-center gap-1.5"
+                      >
+                        <Building2 className="w-3.5 h-3.5 text-[#0F7B8E] shrink-0" />
+                        <span>Pilih Departemen</span>
+                      </label>
+                      <select
+                        id="pilih-departemen-peserta"
+                        value={departemenInput}
+                        onChange={(e) => {
+                          setDepartemenInput(e.target.value);
+                          setSubmitError(null);
+                        }}
+                        className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#C6DEE6] focus:border-[#0F7B8E] text-sm font-semibold text-[#0F2C35] focus:outline-none cursor-pointer"
+                      >
+                        <option value="">-- Pilih Departemen --</option>
+                        {config.daftar_departemen.map((dept) => (
+                          <option key={dept.nama} value={dept.nama}>
+                            {dept.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Status Lokasi Ringkas (Hanya muncul saat lokasi siap: jika di dalam radius TIDAK tampil jarak meter) */}
+              {gps.status === 'ready' && gps.distanceMeters !== null ? (
+                <div className="space-y-2">
+                  {isInsideRadius ? (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs sm:text-sm font-bold text-emerald-800 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Anda berada di lokasi kegiatan</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={requestLocation}
+                        className="text-[11px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="w-3 h-3 shrink-0" />
+                        <span>Perbarui</span>
+                      </button>
+                    </div>
+                  ) : isOutsideRadius ? (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 flex items-start justify-between gap-2.5 leading-relaxed">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          Anda berada di luar area kegiatan (jarak Anda:{' '}
+                          <strong className="tabular-nums">
+                            {formatDistanceId(gps.distanceMeters)}
+                          </strong>
+                          , batas <strong className="tabular-nums">{config.radius_meter} m</strong>
+                          ). Harap mendekat ke lokasi acara.
                         </span>
-                      ) : myStatus === 'DI LUAR LOKASI' ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                          <span>Di Luar Lokasi</span>
-                        </span>
-                      ) : (
-                        <span className="text-xs font-semibold text-[#7A98A3]">Belum Hadir</span>
-                      )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={requestLocation}
+                        className="text-[11px] font-bold text-amber-800 underline shrink-0 cursor-pointer"
+                      >
+                        Perbarui
+                      </button>
                     </div>
                   ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </section>
+
+                  {demoMode ? (
+                    <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] text-[#567682]">
+                      <span>Uji lokasi:</span>
+                      <button
+                        type="button"
+                        onClick={() => simulateLocationPreset('inside')}
+                        className="text-emerald-700 font-semibold underline underline-offset-2 cursor-pointer"
+                      >
+                        Di Lokasi Acara
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() => simulateLocationPreset('outside')}
+                        className="text-amber-700 font-semibold underline underline-offset-2 cursor-pointer"
+                      >
+                        Di Luar Lokasi
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* PILIH SESI YANG SEDANG AKTIF SAJA (Mendukung 2+ sesi aktif bersamaan, dengan centang hijau bila sudah presensi) */}
+              <div className="space-y-2.5 pt-2 border-t border-[#E3EFF3]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#0F7B8E]">
+                    Pilih Sesi / Pleno Aktif
+                  </span>
+                  {activeSessions.length > 0 ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-live-dot" />
+                      <span>{activeSessions.length} Sesi Dibuka</span>
+                    </span>
+                  ) : null}
+                </div>
+
+                {activeSessions.length === 0 ? (
+                  <div className="rounded-xl bg-[#F6FBFC] border border-[#D4E7EE] p-4 text-center space-y-1">
+                    <p className="text-sm font-bold text-[#0F2C35]">
+                      Belum Ada Sesi yang Dibuka Saat Ini
+                    </p>
+                    <p className="text-xs text-[#567682]">
+                      Silakan tunggu hingga panitia membuka sesi / pleno berikutnya.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {activeSessions.map((sesi) => {
+                      const record = personalHistory.find((h) => h.sesi === sesi.nama);
+                      const hasAttended = Boolean(
+                        record && (record.status === 'VALID' || record.status === 'DI LUAR LOKASI')
+                      );
+                      const isSelected = selectedSesi === sesi.nama;
+
+                      return (
+                        <button
+                          key={sesi.nama}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSesi(sesi.nama);
+                            setIsDuplicateReceipt(false);
+                            setSubmitError(null);
+                          }}
+                          className={`w-full text-left rounded-xl p-3.5 sm:p-4 border-2 transition flex items-center justify-between gap-3 cursor-pointer ${
+                            isSelected
+                              ? hasAttended
+                                ? 'bg-emerald-50/80 border-emerald-500 shadow-sm'
+                                : 'bg-[#EEF8FA] border-[#0F7B8E] shadow-sm'
+                              : hasAttended
+                                ? 'bg-emerald-50/40 border-emerald-200 hover:border-emerald-400'
+                                : 'bg-white border-[#D4E7EE] hover:border-[#0F7B8E]/60'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5 flex-1">
+                            <p className="text-sm font-extrabold text-[#0F2C35] leading-snug">
+                              {sesi.nama}
+                            </p>
+                            {sesi.waktu ? (
+                              <p className="text-[11px] font-semibold text-[#567682] tabular-nums">
+                                Jadwal: {sesi.waktu} WITA
+                              </p>
+                            ) : null}
+                          </div>
+
+                          <div className="shrink-0">
+                            {hasAttended ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-extrabold">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                <span>Sudah Hadir</span>
+                              </span>
+                            ) : isSelected ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0F7B8E] text-white text-xs font-bold">
+                                <span>Dipilih</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#F4FAFC] border border-[#CBE0E7] text-[#4C6B76] text-xs font-semibold">
+                                Pilih
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Jika sesi aktif terpilih SUDAH dihadiri -> tampilkan Bukti Hadir; jika belum -> Tombol Konfirmasi Hadir */}
+              {activeSessionReceipt ? (
+                <AttendanceReceiptCard
+                  receipt={activeSessionReceipt}
+                  config={config}
+                  isDuplicateMessage={isDuplicateReceipt}
+                />
+              ) : activeSessions.length > 0 ? (
+                <form onSubmit={(e) => void handleSubmitPresensi(e)} className="space-y-3 pt-1">
+                  {submitError ? (
+                    <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <span>{submitError}</span>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || !canSubmitPresensi}
+                    className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#0E7490] hover:brightness-105 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base tracking-wide shadow-lg shadow-teal-900/15 flex items-center justify-center gap-2.5 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                        <span>MENCATAT KEHADIRAN...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-5 h-5 shrink-0" />
+                        <span className="truncate">
+                          KONFIRMASI HADIR • {selectedSesi.toUpperCase()}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              ) : null}
+            </section>
+
+            {/* REKAP KEHADIRAN PESERTA DI SETIAP PLENO & PERSENTASENYA (Dengan Centang Hijau per Sesi) */}
+            <section className="bento-card rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="text-base sm:text-lg font-extrabold text-[#0F2C35] flex items-center gap-2">
+                    <UserCheck className="w-5 h-5 text-[#F97316] shrink-0" />
+                    <span>Rekap Kehadiran Anda di Setiap Pleno</span>
+                  </h2>
+                  <p className="text-xs text-[#567682] leading-relaxed">
+                    {activeParticipant
+                      ? `Anda tercatat hadir sah pada ${personalStats.hadirSah} dari ${personalStats.totalSesi} sesi Musda V.`
+                      : 'Lakukan konfirmasi hadir pada sesi yang sedang aktif untuk melihat rekap kehadiran Anda.'}
+                  </p>
+                </div>
+
+                <CircularProgressRing
+                  percentage={personalStats.persentase}
+                  size={78}
+                  strokeWidth={7}
+                  label="Anda"
+                />
+              </div>
+
+              <div className="divide-y divide-[#E4EFF3] border-t border-[#E4EFF3]">
+                {dashboard.rekap_sesi.map((sesiRecap) => {
+                  const myRecord = personalHistory.find((h) => h.sesi === sesiRecap.nama);
+                  const myStatus = myRecord?.status || 'BELUM HADIR';
+                  const hasCheck = myStatus === 'VALID' || myStatus === 'DI LUAR LOKASI';
+
+                  return (
+                    <div
+                      key={sesiRecap.nama}
+                      className="w-full py-3.5 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 space-y-1 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {hasCheck ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : null}
+                          <span className="text-sm font-bold text-[#0F2C35]">{sesiRecap.nama}</span>
+                          {sesiRecap.aktif ? (
+                            <span className="text-[11px] font-bold text-[#10B981]">
+                              · Sedang Dibuka
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-center gap-3 text-xs text-[#567682] flex-wrap">
+                          {sesiRecap.waktu ? (
+                            <span className="tabular-nums font-medium">{sesiRecap.waktu} WITA</span>
+                          ) : null}
+                          {myRecord?.timestamp ? (
+                            <span className="tabular-nums text-[11px] text-emerald-700 font-semibold">
+                              · Tercatat {formatDateTimeId(myRecord.timestamp)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0">
+                        {myStatus === 'VALID' ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Hadir Sah</span>
+                          </span>
+                        ) : myStatus === 'DI LUAR LOKASI' ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                            <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>Tercatat (Di Luar Area)</span>
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-[#7A98A3]">Belum Hadir</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        ) : null}
       </main>
 
       {/* Footer Bersih Tanpa Link/Istilah Teknis */}
-      <footer className="w-full max-w-4xl mx-auto px-4 py-5 sm:px-6 border-t border-[#E1EEF2] text-center text-xs text-[#5D7C87]">
+      <footer className="w-full max-w-3xl mx-auto px-4 py-5 sm:px-6 border-t border-[#E1EEF2] text-center text-xs text-[#5D7C87]">
         <p className="font-semibold text-[#0F2C35]">
           {EVENT_META.shortTitle} · {EVENT_META.organization}
         </p>

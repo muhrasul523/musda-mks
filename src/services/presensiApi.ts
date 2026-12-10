@@ -8,6 +8,7 @@ import {
   DepartmentRecap,
   EventConfig,
   ParticipantSessionRecord,
+  RecentAttendee,
   SessionDefinition,
   SessionRecap,
   SubmitPresensiPayload,
@@ -19,8 +20,6 @@ import { formatWhatsAppDisplay, normalizeWhatsApp } from '../utils/geo';
  * ============================================================================
  * KONFIGURASI URL WEB APP GOOGLE APPS SCRIPT
  * ============================================================================
- * Ganti konstanta GAS_URL di bawah ini dengan URL Web App hasil deploy Code.gs
- * (contoh: "https://script.google.com/macros/s/AKfycb.../exec").
  */
 export const GAS_URL: string =
   'https://script.google.com/macros/s/AKfycbw6dPfIsTEV4PntuYEQW1-X4pVkdM7QFFQyz5D7jIVPyRJLe_rG3ixDKRw3aci45j194A/exec';
@@ -47,44 +46,48 @@ export const EVENT_META = {
   website: 'musda-dpd-mks.wadahdigital.my.id',
 };
 
-/**
- * Sesi & durasi persis mengikuti Rundown Acara Musda V DPD Wahdah Islamiyah Makassar
- */
 export const DEFAULT_RUNDOWN_SESSIONS: SessionDefinition[] = [
   {
     nama: 'Registrasi Peserta',
     waktu: '07.00 - 08.30',
     durasi_menit: 90,
+    aktif: true,
   },
   {
     nama: 'Sidang Pleno I • Pembahasan Tata Tertib (Tatib) dan Matriks Manual Acara Musda',
     waktu: '11.30 - 12.00',
     durasi_menit: 30,
+    aktif: false,
   },
   {
     nama: 'Sidang Pleno II • Pembacaan dan Pembahasan LPJ Ketua DPD',
     waktu: '13.30 - 14.30',
     durasi_menit: 60,
+    aktif: false,
   },
   {
     nama: 'Sidang Pleno III • Pembahasan Rekomendasi Organisasi',
     waktu: '14.30 - 15.15',
     durasi_menit: 45,
+    aktif: false,
   },
   {
     nama: 'Sidang Pleno IV • Pembahasan Kriteria dan Mekanisme Pemilihan Ketua DPD',
     waktu: '16.00 - 16.30',
     durasi_menit: 30,
+    aktif: false,
   },
   {
     nama: 'Sidang Pleno V • Pemilihan Ketua DPD dan Sekaligus Penetapannya',
     waktu: '16.30 - 17.00',
     durasi_menit: 30,
+    aktif: false,
   },
   {
     nama: 'Sidang Pleno VI • Serah Terima Amanah Ketua DPD dan Pidato Singkat',
     waktu: '17.00 - 18.00',
     durasi_menit: 60,
+    aktif: false,
   },
 ];
 
@@ -110,7 +113,7 @@ export function makeDefaultAbbrev(name: string): string {
 }
 
 /* ============================================================================
- * DATA SIMULASI REALISTIS (AKTIF OTOMATIS SEBELUM GAS_URL DIISI)
+ * DATA SIMULASI (FALLBACK JIKA GAS_URL BELUM DIISI)
  * ============================================================================ */
 
 interface MockParticipantRecord {
@@ -132,23 +135,22 @@ interface MockDatabaseState {
   receipts: AttendanceReceipt[];
 }
 
-const DEMO_DB_KEY = 'presensi_demo_musda_v_dept_v5';
+const DEMO_DB_KEY = 'presensi_demo_musda_v_v6';
 
 function createSeedReceipts(): AttendanceReceipt[] {
   const now = Date.now();
   const minsAgo = (m: number) => new Date(now - m * 60 * 1000).toISOString();
   const s0 = DEFAULT_RUNDOWN_SESSIONS[0].nama;
-  const s1 = DEFAULT_RUNDOWN_SESSIONS[1].nama;
 
   return [
     {
       id_presensi: 'HDR-20261212-071804',
-      timestamp: minsAgo(140),
+      timestamp: minsAgo(40),
       sesi: s0,
       id_peserta: 'MUSDA-001',
-      nama_lengkap: 'Ust. Ahmad Fauzi, S.Pd.I.',
+      nama_lengkap: 'UST. AHMAD FAUZI, S.PD.I.',
       departemen: DEFAULT_DEPARTMENTS[0].nama,
-      nomor_wa: '081234567890',
+      nomor_wa: '6281234567890',
       jarak_meter: 28,
       akurasi_meter: 12,
       desa_kelurahan: 'Pandang',
@@ -159,12 +161,12 @@ function createSeedReceipts(): AttendanceReceipt[] {
     },
     {
       id_presensi: 'HDR-20261212-072542',
-      timestamp: minsAgo(132),
+      timestamp: minsAgo(25),
       sesi: s0,
       id_peserta: 'MUSDA-002',
-      nama_lengkap: 'Muhammad Syahrul Ramadhan',
+      nama_lengkap: 'MUHAMMAD SYAHRUL RAMADHAN',
       departemen: DEFAULT_DEPARTMENTS[4].nama,
-      nomor_wa: '081298765432',
+      nomor_wa: '6281298765432',
       jarak_meter: 42,
       akurasi_meter: 14,
       desa_kelurahan: 'Pandang',
@@ -175,78 +177,14 @@ function createSeedReceipts(): AttendanceReceipt[] {
     },
     {
       id_presensi: 'HDR-20261212-073111',
-      timestamp: minsAgo(125),
+      timestamp: minsAgo(10),
       sesi: s0,
       id_peserta: 'MUSDA-003',
-      nama_lengkap: 'H. Abdurrahman Hakim, M.Pd.',
+      nama_lengkap: 'H. ABDURRAHMAN HAKIM, M.PD.',
       departemen: DEFAULT_DEPARTMENTS[1].nama,
-      nomor_wa: '081311223344',
+      nomor_wa: '6281311223344',
       jarak_meter: 35,
       akurasi_meter: 10,
-      desa_kelurahan: 'Pandang',
-      kecamatan: 'Panakkukang',
-      kabupaten_kota: 'Kota Makassar',
-      provinsi: 'Sulawesi Selatan',
-      status: 'VALID',
-    },
-    {
-      id_presensi: 'HDR-20261212-074450',
-      timestamp: minsAgo(112),
-      sesi: s0,
-      id_peserta: 'MUSDA-004',
-      nama_lengkap: 'Ir. Hendra Kusuma Wijaya',
-      departemen: DEFAULT_DEPARTMENTS[3].nama,
-      nomor_wa: '085612345678',
-      jarak_meter: 1420,
-      akurasi_meter: 22,
-      desa_kelurahan: 'Masale',
-      kecamatan: 'Panakkukang',
-      kabupaten_kota: 'Kota Makassar',
-      provinsi: 'Sulawesi Selatan',
-      status: 'DI LUAR LOKASI',
-    },
-    {
-      id_presensi: 'HDR-20261212-113218',
-      timestamp: minsAgo(24),
-      sesi: s1,
-      id_peserta: 'MUSDA-002',
-      nama_lengkap: 'Muhammad Syahrul Ramadhan',
-      departemen: DEFAULT_DEPARTMENTS[4].nama,
-      nomor_wa: '081298765432',
-      jarak_meter: 24,
-      akurasi_meter: 11,
-      desa_kelurahan: 'Pandang',
-      kecamatan: 'Panakkukang',
-      kabupaten_kota: 'Kota Makassar',
-      provinsi: 'Sulawesi Selatan',
-      status: 'VALID',
-    },
-    {
-      id_presensi: 'HDR-20261212-113509',
-      timestamp: minsAgo(19),
-      sesi: s1,
-      id_peserta: 'MUSDA-003',
-      nama_lengkap: 'H. Abdurrahman Hakim, M.Pd.',
-      departemen: DEFAULT_DEPARTMENTS[1].nama,
-      nomor_wa: '081311223344',
-      jarak_meter: 31,
-      akurasi_meter: 9,
-      desa_kelurahan: 'Pandang',
-      kecamatan: 'Panakkukang',
-      kabupaten_kota: 'Kota Makassar',
-      provinsi: 'Sulawesi Selatan',
-      status: 'VALID',
-    },
-    {
-      id_presensi: 'HDR-20261212-114127',
-      timestamp: minsAgo(14),
-      sesi: s1,
-      id_peserta: 'MUSDA-005',
-      nama_lengkap: 'dr. Fadhil Mubarak',
-      departemen: DEFAULT_DEPARTMENTS[2].nama,
-      nomor_wa: '081577889900',
-      jarak_meter: 62,
-      akurasi_meter: 15,
       desa_kelurahan: 'Pandang',
       kecamatan: 'Panakkukang',
       kabupaten_kota: 'Kota Makassar',
@@ -257,12 +195,10 @@ function createSeedReceipts(): AttendanceReceipt[] {
 }
 
 function createInitialMockState(): MockDatabaseState {
-  const activeSession = DEFAULT_RUNDOWN_SESSIONS[1]; // Sidang Pleno I (30 menit)
+  const activeSession = DEFAULT_RUNDOWN_SESSIONS[0];
   const endIso = new Date(Date.now() + activeSession.durasi_menit * 60 * 1000).toISOString();
   const names = DEFAULT_RUNDOWN_SESSIONS.map((s) => s.nama);
-
   const s0 = DEFAULT_RUNDOWN_SESSIONS[0].nama;
-  const s1 = DEFAULT_RUNDOWN_SESSIONS[1].nama;
 
   return {
     admin_pin: '2026',
@@ -285,44 +221,23 @@ function createInitialMockState(): MockDatabaseState {
     participants: [
       {
         id_peserta: 'MUSDA-001',
-        nama_lengkap: 'Ust. Ahmad Fauzi, S.Pd.I.',
+        nama_lengkap: 'UST. AHMAD FAUZI, S.PD.I.',
         departemen: DEFAULT_DEPARTMENTS[0].nama,
-        nomor_wa: '081234567890',
+        nomor_wa: '6281234567890',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-002',
-        nama_lengkap: 'Muhammad Syahrul Ramadhan',
+        nama_lengkap: 'MUHAMMAD SYAHRUL RAMADHAN',
         departemen: DEFAULT_DEPARTMENTS[4].nama,
-        nomor_wa: '081298765432',
+        nomor_wa: '6281298765432',
         device_id: '',
       },
       {
         id_peserta: 'MUSDA-003',
-        nama_lengkap: 'H. Abdurrahman Hakim, M.Pd.',
+        nama_lengkap: 'H. ABDURRAHMAN HAKIM, M.PD.',
         departemen: DEFAULT_DEPARTMENTS[1].nama,
-        nomor_wa: '081311223344',
-        device_id: '',
-      },
-      {
-        id_peserta: 'MUSDA-004',
-        nama_lengkap: 'Ir. Hendra Kusuma Wijaya',
-        departemen: DEFAULT_DEPARTMENTS[3].nama,
-        nomor_wa: '085612345678',
-        device_id: '',
-      },
-      {
-        id_peserta: 'MUSDA-005',
-        nama_lengkap: 'dr. Fadhil Mubarak',
-        departemen: DEFAULT_DEPARTMENTS[2].nama,
-        nomor_wa: '081577889900',
-        device_id: '',
-      },
-      {
-        id_peserta: 'MUSDA-006',
-        nama_lengkap: 'Ust. Zulkifli Mansyur, Lc.',
-        departemen: DEFAULT_DEPARTMENTS[5].nama,
-        nomor_wa: '082144556677',
+        nomor_wa: '6281311223344',
         device_id: '',
       },
     ],
@@ -343,18 +258,9 @@ function createInitialMockState(): MockDatabaseState {
         [DEFAULT_DEPARTMENTS[4].nama]: 17,
         [DEFAULT_DEPARTMENTS[5].nama]: 23,
       },
-      [s1]: {
-        [DEFAULT_DEPARTMENTS[0].nama]: 28,
-        [DEFAULT_DEPARTMENTS[1].nama]: 23,
-        [DEFAULT_DEPARTMENTS[2].nama]: 17,
-        [DEFAULT_DEPARTMENTS[3].nama]: 17,
-        [DEFAULT_DEPARTMENTS[4].nama]: 15,
-        [DEFAULT_DEPARTMENTS[5].nama]: 22,
-      },
     },
     baseSessionCounts: {
       [s0]: { valid: 135, luar: 3 },
-      [s1]: { valid: 122, luar: 4 },
     },
     baseUniqueCount: 138,
     receipts: createSeedReceipts(),
@@ -374,28 +280,6 @@ function loadMockState(): MockDatabaseState {
       const initial = createInitialMockState();
       localStorage.setItem(DEMO_DB_KEY, JSON.stringify(initial));
       return initial;
-    }
-    if (!parsed.config.og_image_url) {
-      parsed.config.og_image_url = DEFAULT_EVENT_FLYER;
-    }
-    if (
-      !Array.isArray(parsed.config.daftar_sesi_detail) ||
-      parsed.config.daftar_sesi_detail.length === 0
-    ) {
-      parsed.config.daftar_sesi_detail = parsed.config.daftar_sesi.map((nama) => ({
-        nama,
-        waktu: '',
-        durasi_menit: 30,
-      }));
-    }
-    if (
-      !Array.isArray(parsed.config.daftar_departemen) ||
-      parsed.config.daftar_departemen.length === 0
-    ) {
-      parsed.config.daftar_departemen = DEFAULT_DEPARTMENTS.map((d) => ({ ...d }));
-    }
-    if (!parsed.config.layar_sesi) {
-      parsed.config.layar_sesi = parsed.config.sesi_aktif;
     }
     return parsed;
   } catch {
@@ -429,10 +313,15 @@ function buildMockParticipantHistory(
 }
 
 function buildMockDashboard(state: MockDatabaseState): DashboardData {
-  const newRegisteredCount = Math.max(0, state.participants.length - 6);
+  const newRegisteredCount = Math.max(0, state.participants.length - 3);
   const baseTotal = Object.values(state.baseDepartmentTotals).reduce((a, b) => a + b, 0);
   const totalTerdaftar = baseTotal + newRegisteredCount;
   const sesiAktif = state.config.sesi_aktif;
+
+  const deptAbbrevMap: Record<string, string> = {};
+  state.config.daftar_departemen.forEach((d) => {
+    deptAbbrevMap[d.nama] = d.singkatan;
+  });
 
   const rekapSesi: SessionRecap[] = state.config.daftar_sesi_detail.map((sesiDef) => {
     const nama = sesiDef.nama;
@@ -451,7 +340,7 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
       luar_lokasi: luarLokasi,
       total_terdaftar: totalTerdaftar,
       persentase: totalTerdaftar > 0 ? Math.round((hadirValid / totalTerdaftar) * 1000) / 10 : 0,
-      aktif: nama === sesiAktif,
+      aktif: Boolean(sesiDef.aktif),
     };
   });
 
@@ -459,7 +348,6 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
   const activeValid = activeSessionEntry ? activeSessionEntry.hadir_valid : 0;
   const activeLuar = activeSessionEntry ? activeSessionEntry.luar_lokasi : 0;
 
-  // Hitung rekap departemen per sesi
   const rekapDepartemenPerSesi: Record<string, DepartmentRecap[]> = {};
   state.config.daftar_sesi_detail.forEach((sesiDef) => {
     const sName = sesiDef.nama;
@@ -470,7 +358,7 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
 
     rekapDepartemenPerSesi[sName] = state.config.daftar_departemen.map((deptDef) => {
       const extraRegisteredInDept = state.participants
-        .slice(6)
+        .slice(3)
         .filter((p) => p.departemen === deptDef.nama).length;
       const total = (state.baseDepartmentTotals[deptDef.nama] || 0) + extraRegisteredInDept;
       const baseHadir = basePerDept[deptDef.nama] || 0;
@@ -489,21 +377,21 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
     });
   });
 
-  const rekapDepartemen = rekapDepartemenPerSesi[sesiAktif] || [];
+  const recentAttendees: RecentAttendee[] = state.receipts
+    .filter((r) => r.status === 'VALID')
+    .slice(0, 25)
+    .map((r) => ({
+      id_presensi: r.id_presensi,
+      nama_lengkap: r.nama_lengkap.toUpperCase(),
+      departemen: r.departemen,
+      singkatan: deptAbbrevMap[r.departemen] || makeDefaultAbbrev(r.departemen),
+      sesi: r.sesi,
+      timestamp: r.timestamp,
+    }));
 
   const uniqueNewValid = new Set(
     state.receipts.filter((r) => r.status === 'VALID').map((r) => normalizeWhatsApp(r.nomor_wa))
   ).size;
-
-  const baseSpark = [18, 34, 52, 68, 84, 98, 108, activeValid];
-  const sparkline =
-    activeValid === 0
-      ? [0, 0, 0, 0, 0, 0, 0, 0]
-      : baseSpark.map((_v, idx) =>
-          idx === baseSpark.length - 1
-            ? activeValid
-            : Math.min(activeValid, Math.round((activeValid * (idx + 1)) / 8))
-        );
 
   return {
     config: state.config,
@@ -514,21 +402,22 @@ function buildMockDashboard(state: MockDatabaseState): DashboardData {
       totalTerdaftar > 0 ? Math.round((activeValid / totalTerdaftar) * 1000) / 10 : 0,
     total_hadir_unik_keseluruhan: Math.min(totalTerdaftar, state.baseUniqueCount + uniqueNewValid),
     rekap_sesi: rekapSesi,
-    rekap_departemen: rekapDepartemen,
+    rekap_departemen: rekapDepartemenPerSesi[sesiAktif] || [],
     rekap_departemen_per_sesi: rekapDepartemenPerSesi,
-    sparkline,
+    recent_attendees: recentAttendees,
+    sparkline: [10, 25, 42, 60, 82, 105, 120, activeValid],
     server_time: new Date().toISOString(),
   };
 }
 
 export const DEMO_SAMPLE_WA_NUMBERS = [
-  { wa: '081234567890', nama: 'Ust. Ahmad Fauzi, S.Pd.I.', dept: DEFAULT_DEPARTMENTS[0].nama },
-  { wa: '081298765432', nama: 'Muhammad Syahrul Ramadhan', dept: DEFAULT_DEPARTMENTS[4].nama },
-  { wa: '081311223344', nama: 'H. Abdurrahman Hakim, M.Pd.', dept: DEFAULT_DEPARTMENTS[1].nama },
+  { wa: '6281234567890', nama: 'UST. AHMAD FAUZI, S.PD.I.', dept: DEFAULT_DEPARTMENTS[0].nama },
+  { wa: '6281298765432', nama: 'MUHAMMAD SYAHRUL RAMADHAN', dept: DEFAULT_DEPARTMENTS[4].nama },
+  { wa: '6281311223344', nama: 'H. ABDURRAHMAN HAKIM, M.PD.', dept: DEFAULT_DEPARTMENTS[1].nama },
 ];
 
 /* ============================================================================
- * FUNGSI API (OTOMATIS FETCH KE GAS_URL JIKA SUDAH DIISI)
+ * FUNGSI API (FETCH KE GAS_URL)
  * ============================================================================ */
 
 async function postToGas<T>(payload: Record<string, unknown>): Promise<T> {
@@ -549,10 +438,17 @@ function normalizeDashboardPayload(data: DashboardData): DashboardData {
   const cfg = data.config;
   const detail: SessionDefinition[] =
     Array.isArray(cfg.daftar_sesi_detail) && cfg.daftar_sesi_detail.length > 0
-      ? cfg.daftar_sesi_detail
+      ? cfg.daftar_sesi_detail.map((item) => ({
+          nama: item.nama,
+          waktu: item.waktu || '',
+          durasi_menit: Math.max(1, Number(item.durasi_menit) || 30),
+          aktif: item.aktif !== undefined ? Boolean(item.aktif) : item.nama === cfg.sesi_aktif,
+        }))
       : (cfg.daftar_sesi || []).map((nama) => {
           const match = DEFAULT_RUNDOWN_SESSIONS.find((s) => s.nama === nama);
-          return match || { nama, waktu: '', durasi_menit: 30 };
+          return match
+            ? { ...match, aktif: nama === cfg.sesi_aktif }
+            : { nama, waktu: '', durasi_menit: 30, aktif: nama === cfg.sesi_aktif };
         });
 
   const departments: DepartmentDefinition[] =
@@ -595,10 +491,28 @@ function normalizeDashboardPayload(data: DashboardData): DashboardData {
     }
   });
 
+  const rekapSesiNormalized: SessionRecap[] = (data.rekap_sesi || []).map((sr) => {
+    const def = detail.find((d) => d.nama === sr.nama);
+    return {
+      ...sr,
+      aktif: def ? def.aktif : Boolean(sr.aktif),
+    };
+  });
+
+  const recentAttendees: RecentAttendee[] = Array.isArray(data.recent_attendees)
+    ? data.recent_attendees.map((a) => ({
+        ...a,
+        nama_lengkap: (a.nama_lengkap || '').toUpperCase(),
+        singkatan: a.singkatan || deptAbbrevMap[a.departemen] || makeDefaultAbbrev(a.departemen),
+      }))
+    : [];
+
   return {
     ...data,
+    rekap_sesi: rekapSesiNormalized,
     rekap_departemen: normalizedActiveDept,
     rekap_departemen_per_sesi: normalizedPerSesi,
+    recent_attendees: recentAttendees,
     config: {
       ...cfg,
       og_image_url: cfg.og_image_url || DEFAULT_EVENT_FLYER,
@@ -635,20 +549,19 @@ export async function checkParticipant(
   deviceId: string,
   selectedSesi?: string
 ): Promise<CheckParticipantResponse> {
+  const waNorm = normalizeWhatsApp(wa);
   if (!isGasConfigured()) {
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 180));
     const state = loadMockState();
-    const waNorm = normalizeWhatsApp(wa);
-    if (!waNorm || waNorm.length < 9) {
-      return { ok: false, error: 'Masukkan nomor WhatsApp yang benar (minimal 9 digit).' };
+    if (!waNorm || waNorm.length < 10) {
+      return { ok: false, error: 'Masukkan nomor WhatsApp yang valid.' };
     }
     const found = state.participants.find((p) => normalizeWhatsApp(p.nomor_wa) === waNorm);
     if (!found) {
       return {
         ok: false,
         code: 'NOT_FOUND',
-        error:
-          'Nomor WhatsApp baru terdeteksi. Silakan isi Nama Lengkap dan pilih Departemen di bawah ini.',
+        error: 'Nomor WhatsApp belum terdaftar. Silakan isi Nama Lengkap dan pilih Departemen.',
       };
     }
     if (found.device_id && found.device_id !== deviceId) {
@@ -669,7 +582,7 @@ export async function checkParticipant(
       ok: true,
       peserta: {
         id_peserta: found.id_peserta,
-        nama_lengkap: found.nama_lengkap,
+        nama_lengkap: found.nama_lengkap.toUpperCase(),
         departemen: found.departemen,
         nomor_wa: formatWhatsAppDisplay(found.nomor_wa),
         device_locked: Boolean(found.device_id),
@@ -682,28 +595,42 @@ export async function checkParticipant(
 
   const sesiParam = selectedSesi ? `&sesi=${encodeURIComponent(selectedSesi)}` : '';
   const url = `${GAS_URL}?action=cek_peserta&wa=${encodeURIComponent(
-    wa
+    waNorm
   )}&device_id=${encodeURIComponent(deviceId)}${sesiParam}&_ts=${Date.now()}`;
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error('Gagal memeriksa nomor WhatsApp.');
   }
-  return (await response.json()) as CheckParticipantResponse;
+  const res = (await response.json()) as CheckParticipantResponse;
+  if (res.peserta) {
+    res.peserta = {
+      ...res.peserta,
+      nama_lengkap: res.peserta.nama_lengkap.toUpperCase(),
+      nomor_wa: formatWhatsAppDisplay(res.peserta.nomor_wa),
+    };
+  }
+  return res;
 }
 
 export async function submitPresensi(
   payload: SubmitPresensiPayload
 ): Promise<SubmitPresensiResponse> {
+  const cleanPayload: SubmitPresensiPayload = {
+    ...payload,
+    wa: normalizeWhatsApp(payload.wa),
+    nama_lengkap: payload.nama_lengkap ? payload.nama_lengkap.trim().toUpperCase() : undefined,
+  };
+
   if (!isGasConfigured()) {
-    await new Promise((r) => setTimeout(r, 280));
+    await new Promise((r) => setTimeout(r, 240));
     const state = loadMockState();
-    const waNorm = normalizeWhatsApp(payload.wa);
-    if (!waNorm || waNorm.length < 9) {
-      return { ok: false, error: 'Masukkan nomor WhatsApp yang valid (minimal 9 digit).' };
+    const waNorm = cleanPayload.wa;
+    if (!waNorm || waNorm.length < 10) {
+      return { ok: false, error: 'Masukkan nomor WhatsApp yang valid.' };
     }
 
     const otherUsingDevice = state.participants.find(
-      (p) => p.device_id === payload.device_id && normalizeWhatsApp(p.nomor_wa) !== waNorm
+      (p) => p.device_id === cleanPayload.device_id && normalizeWhatsApp(p.nomor_wa) !== waNorm
     );
     if (otherUsingDevice) {
       return {
@@ -715,8 +642,8 @@ export async function submitPresensi(
 
     let participant = state.participants.find((p) => normalizeWhatsApp(p.nomor_wa) === waNorm);
     if (!participant) {
-      const nama = (payload.nama_lengkap || '').trim();
-      const dept = (payload.departemen || '').trim();
+      const nama = (cleanPayload.nama_lengkap || '').trim().toUpperCase();
+      const dept = (cleanPayload.departemen || '').trim();
       if (!nama) {
         return { ok: false, error: 'Silakan isi Nama Lengkap Anda terlebih dahulu.' };
       }
@@ -729,33 +656,33 @@ export async function submitPresensi(
         nama_lengkap: nama,
         departemen: dept,
         nomor_wa: formatWhatsAppDisplay(waNorm),
-        device_id: payload.device_id,
+        device_id: cleanPayload.device_id,
       };
       state.participants.push(newParticipant);
       participant = newParticipant;
     } else {
-      if (participant.device_id && participant.device_id !== payload.device_id) {
+      if (participant.device_id && participant.device_id !== cleanPayload.device_id) {
         return {
           ok: false,
           code: 'DEVICE_MISMATCH',
           error: 'Nomor WhatsApp ini sudah digunakan pada HP lain.',
         };
       }
-      participant.device_id = payload.device_id;
+      participant.device_id = cleanPayload.device_id;
     }
 
     const existing = state.receipts.find(
-      (r) => normalizeWhatsApp(r.nomor_wa) === waNorm && r.sesi === payload.sesi
+      (r) => normalizeWhatsApp(r.nomor_wa) === waNorm && r.sesi === cleanPayload.sesi
     );
     if (existing) {
       saveMockState(state);
       return {
         ok: true,
         duplicate: true,
-        message: `Kehadiran Anda pada sesi ${payload.sesi} sudah tercatat.`,
+        message: `Kehadiran Anda pada sesi ${cleanPayload.sesi} sudah tercatat.`,
         peserta: {
           id_peserta: participant.id_peserta,
-          nama_lengkap: participant.nama_lengkap,
+          nama_lengkap: participant.nama_lengkap.toUpperCase(),
           departemen: participant.departemen,
           nomor_wa: formatWhatsAppDisplay(participant.nomor_wa),
           device_locked: true,
@@ -767,24 +694,24 @@ export async function submitPresensi(
     }
 
     const status: 'VALID' | 'DI LUAR LOKASI' =
-      payload.jarak_meter <= state.config.radius_meter ? 'VALID' : 'DI LUAR LOKASI';
+      cleanPayload.jarak_meter <= state.config.radius_meter ? 'VALID' : 'DI LUAR LOKASI';
 
     const receipt: AttendanceReceipt = {
       id_presensi: `HDR-${new Date().getFullYear()}-${String(
         Math.floor(100000 + Math.random() * 900000)
       )}`,
       timestamp: new Date().toISOString(),
-      sesi: payload.sesi,
+      sesi: cleanPayload.sesi,
       id_peserta: participant.id_peserta,
-      nama_lengkap: participant.nama_lengkap,
+      nama_lengkap: participant.nama_lengkap.toUpperCase(),
       departemen: participant.departemen,
       nomor_wa: formatWhatsAppDisplay(participant.nomor_wa),
-      jarak_meter: Math.round(payload.jarak_meter),
-      akurasi_meter: Math.round(payload.akurasi_meter),
-      desa_kelurahan: payload.desa_kelurahan || '-',
-      kecamatan: payload.kecamatan || '-',
-      kabupaten_kota: payload.kabupaten_kota || '-',
-      provinsi: payload.provinsi || '-',
+      jarak_meter: Math.round(cleanPayload.jarak_meter),
+      akurasi_meter: Math.round(cleanPayload.akurasi_meter),
+      desa_kelurahan: cleanPayload.desa_kelurahan || '-',
+      kecamatan: cleanPayload.kecamatan || '-',
+      kabupaten_kota: cleanPayload.kabupaten_kota || '-',
+      provinsi: cleanPayload.provinsi || '-',
       status,
     };
 
@@ -800,7 +727,7 @@ export async function submitPresensi(
           : 'Catatan kehadiran masuk, namun lokasi berada di luar area acara.',
       peserta: {
         id_peserta: participant.id_peserta,
-        nama_lengkap: participant.nama_lengkap,
+        nama_lengkap: participant.nama_lengkap.toUpperCase(),
         departemen: participant.departemen,
         nomor_wa: formatWhatsAppDisplay(participant.nomor_wa),
         device_locked: true,
@@ -813,8 +740,22 @@ export async function submitPresensi(
 
   const res = await postToGas<SubmitPresensiResponse>({
     action: 'submit_presensi',
-    ...payload,
+    ...cleanPayload,
   });
+  if (res.peserta) {
+    res.peserta = {
+      ...res.peserta,
+      nama_lengkap: res.peserta.nama_lengkap.toUpperCase(),
+      nomor_wa: formatWhatsAppDisplay(res.peserta.nomor_wa),
+    };
+  }
+  if (res.bukti_presensi) {
+    res.bukti_presensi = {
+      ...res.bukti_presensi,
+      nama_lengkap: res.bukti_presensi.nama_lengkap.toUpperCase(),
+      nomor_wa: formatWhatsAppDisplay(res.bukti_presensi.nomor_wa),
+    };
+  }
   if (res.dashboard) {
     res.dashboard = normalizeDashboardPayload(res.dashboard);
   }
@@ -843,17 +784,25 @@ export async function fetchAdminRecords(
   if (!response.ok) {
     throw new Error('Gagal memuat daftar kehadiran per sesi.');
   }
-  return (await response.json()) as AdminRecordsResponse;
+  const res = (await response.json()) as AdminRecordsResponse;
+  if (res.records) {
+    res.records = res.records.map((r) => ({
+      ...r,
+      nomor_wa: formatWhatsAppDisplay(r.nomor_wa),
+      nama_lengkap: r.nama_lengkap.toUpperCase(),
+    }));
+  }
+  return res;
 }
 
 export async function adminResetDevice(pin: string, wa: string): Promise<AdminActionResponse> {
+  const waNorm = normalizeWhatsApp(wa);
   if (!isGasConfigured()) {
     await new Promise((r) => setTimeout(r, 200));
     const state = loadMockState();
     if (pin.trim() !== state.admin_pin) {
       return { ok: false, error: 'PIN Admin salah. (PIN default: 2026)' };
     }
-    const waNorm = normalizeWhatsApp(wa);
     const participant = state.participants.find((p) => normalizeWhatsApp(p.nomor_wa) === waNorm);
     if (!participant) {
       return { ok: false, error: 'Nomor WhatsApp tidak ditemukan dalam daftar peserta.' };
@@ -862,61 +811,15 @@ export async function adminResetDevice(pin: string, wa: string): Promise<AdminAc
     saveMockState(state);
     return {
       ok: true,
-      message: `Kunci HP untuk ${participant.nama_lengkap} (${participant.nomor_wa}) berhasil di-reset.`,
+      message: `Kunci HP untuk ${participant.nama_lengkap} (${formatWhatsAppDisplay(participant.nomor_wa)}) berhasil di-reset.`,
     };
   }
 
   return postToGas<AdminActionResponse>({
     action: 'admin_reset_device',
     pin,
-    wa,
+    wa: waNorm,
   });
-}
-
-export async function adminSetSession(
-  pin: string,
-  sesi: string,
-  durasiMenit: number,
-  radiusMeter?: number,
-  targetLat?: number,
-  targetLng?: number
-): Promise<AdminActionResponse> {
-  if (!isGasConfigured()) {
-    await new Promise((r) => setTimeout(r, 200));
-    const state = loadMockState();
-    if (pin.trim() !== state.admin_pin) {
-      return { ok: false, error: 'PIN Admin salah. (PIN default: 2026)' };
-    }
-    state.config.sesi_aktif = sesi;
-    state.config.sesi_berakhir_iso = new Date(Date.now() + durasiMenit * 60 * 1000).toISOString();
-    if (typeof radiusMeter === 'number' && !Number.isNaN(radiusMeter) && radiusMeter >= 10) {
-      state.config.radius_meter = Math.round(radiusMeter);
-    }
-    if (typeof targetLat === 'number' && !Number.isNaN(targetLat)) {
-      state.config.target_lat = targetLat;
-    }
-    if (typeof targetLng === 'number' && !Number.isNaN(targetLng)) {
-      state.config.target_lng = targetLng;
-    }
-    saveMockState(state);
-    return {
-      ok: true,
-      message: `Sesi "${sesi}" berhasil diaktifkan selama ${durasiMenit} menit.`,
-      dashboard: buildMockDashboard(state),
-    };
-  }
-
-  const res = await postToGas<AdminActionResponse>({
-    action: 'admin_set_sesi',
-    pin,
-    sesi,
-    durasi_menit: durasiMenit,
-    radius_meter: radiusMeter,
-    target_lat: targetLat,
-    target_lng: targetLng,
-  });
-  if (res.dashboard) res.dashboard = normalizeDashboardPayload(res.dashboard);
-  return res;
 }
 
 export async function adminSaveSessions(
@@ -929,11 +832,12 @@ export async function adminSaveSessions(
     if (pin.trim() !== state.admin_pin) {
       return { ok: false, error: 'PIN Admin salah. (PIN default: 2026)' };
     }
-    const cleaned = sessions
+    const cleaned: SessionDefinition[] = sessions
       .map((s) => ({
         nama: s.nama.trim(),
         waktu: (s.waktu || '').trim(),
         durasi_menit: Math.max(1, Math.min(720, Math.round(Number(s.durasi_menit) || 30))),
+        aktif: Boolean(s.aktif),
       }))
       .filter((s) => s.nama.length > 0);
 
@@ -942,19 +846,23 @@ export async function adminSaveSessions(
     }
 
     const names = cleaned.map((s) => s.nama);
+    const activeList = cleaned.filter((s) => s.aktif);
+    const primary = activeList[0] || cleaned[0];
+
     state.config.daftar_sesi_detail = cleaned;
     state.config.daftar_sesi = names;
-    if (!names.includes(state.config.sesi_aktif)) {
-      state.config.sesi_aktif = names[0];
-    }
+    state.config.sesi_aktif = primary.nama;
+    state.config.sesi_berakhir_iso = new Date(
+      Date.now() + primary.durasi_menit * 60 * 1000
+    ).toISOString();
     if (!names.includes(state.config.layar_sesi)) {
-      state.config.layar_sesi = names[0];
+      state.config.layar_sesi = primary.nama;
     }
     saveMockState(state);
 
     return {
       ok: true,
-      message: `Daftar sesi berhasil diperbarui (${cleaned.length} sesi).`,
+      message: `Daftar sesi diperbarui (${activeList.length} sesi aktif dari ${cleaned.length} sesi).`,
       dashboard: buildMockDashboard(state),
     };
   }
@@ -963,6 +871,40 @@ export async function adminSaveSessions(
     action: 'admin_save_sessions',
     pin,
     sessions,
+  });
+  if (res.dashboard) res.dashboard = normalizeDashboardPayload(res.dashboard);
+  return res;
+}
+
+export async function adminSaveLocation(
+  pin: string,
+  targetLat: number,
+  targetLng: number,
+  radiusMeter: number
+): Promise<AdminActionResponse> {
+  if (!isGasConfigured()) {
+    await new Promise((r) => setTimeout(r, 200));
+    const state = loadMockState();
+    if (pin.trim() !== state.admin_pin) {
+      return { ok: false, error: 'PIN Admin salah. (PIN default: 2026)' };
+    }
+    state.config.target_lat = targetLat;
+    state.config.target_lng = targetLng;
+    state.config.radius_meter = Math.max(10, Math.round(radiusMeter));
+    saveMockState(state);
+    return {
+      ok: true,
+      message: `Titik lokasi (${targetLat.toFixed(5)}, ${targetLng.toFixed(5)}) & radius ${state.config.radius_meter} m berhasil disimpan.`,
+      dashboard: buildMockDashboard(state),
+    };
+  }
+
+  const res = await postToGas<AdminActionResponse>({
+    action: 'admin_save_location',
+    pin,
+    target_lat: targetLat,
+    target_lng: targetLng,
+    radius_meter: Math.max(10, Math.round(radiusMeter)),
   });
   if (res.dashboard) res.dashboard = normalizeDashboardPayload(res.dashboard);
   return res;

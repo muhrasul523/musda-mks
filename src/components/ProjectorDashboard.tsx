@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Clock, Maximize2, Users, X } from 'lucide-react';
-import { DashboardData } from '../types/presensi';
+import { AnimatePresence, motion } from 'motion/react';
+import { Clock, Maximize2, UserCheck, Users, X } from 'lucide-react';
+import { DashboardData, RecentAttendee } from '../types/presensi';
 import { EVENT_META, fetchDashboardData } from '../services/presensiApi';
 import { resolvePublicAsset } from '../utils/device';
 import { computeCountdown } from '../utils/geo';
@@ -12,6 +13,105 @@ interface ProjectorDashboardProps {
   onDashboardUpdate: (next: DashboardData) => void;
   onExitProjector: () => void;
 }
+
+/**
+ * Animasi angka bergulir (odometer spring per digit) agar pertambahan jumlah
+ * peserta tampil halus, hidup, dan tidak langsung cut.
+ */
+const AnimatedOdometerNumber: React.FC<{
+  value: number;
+  className?: string;
+}> = ({ value, className = '' }) => {
+  const prevValueRef = useRef<number>(value);
+  const [pulseKey, setPulseKey] = useState(0);
+  const direction = value >= prevValueRef.current ? 1 : -1;
+
+  useEffect(() => {
+    if (value !== prevValueRef.current) {
+      if (value > prevValueRef.current) {
+        setPulseKey((k) => k + 1);
+      }
+      prevValueRef.current = value;
+    }
+  }, [value]);
+
+  const digits = String(Math.max(0, Math.round(value))).split('');
+
+  return (
+    <motion.div
+      key={`pulse-${pulseKey}`}
+      initial={pulseKey > 0 ? { scale: 1.055 } : false}
+      animate={{ scale: 1 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+      className={`inline-flex items-center justify-center tabular-nums ${className}`}
+      aria-label={String(value)}
+    >
+      {digits.map((digit, index) => {
+        const placeKey = `place-${digits.length - index}`;
+        return (
+          <span
+            key={placeKey}
+            className="relative inline-flex items-center justify-center overflow-hidden"
+            style={{ minWidth: '0.62em', height: '1.04em' }}
+          >
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={`${placeKey}-${digit}`}
+                initial={{
+                  y: direction > 0 ? '68%' : '-68%',
+                  opacity: 0,
+                  scale: 0.82,
+                  filter: 'blur(3px)',
+                }}
+                animate={{
+                  y: '0%',
+                  opacity: 1,
+                  scale: 1,
+                  filter: 'blur(0px)',
+                }}
+                exit={{
+                  y: direction > 0 ? '-68%' : '68%',
+                  opacity: 0,
+                  scale: 0.82,
+                  filter: 'blur(3px)',
+                }}
+                transition={{
+                  type: 'spring',
+                  stiffness: 260,
+                  damping: 24,
+                  mass: 0.85,
+                }}
+                className="inline-block leading-none"
+              >
+                {digit}
+              </motion.span>
+            </AnimatePresence>
+          </span>
+        );
+      })}
+    </motion.div>
+  );
+};
+
+/**
+ * Animasi transisi halus untuk angka kecil per departemen
+ */
+const AnimatedMiniCount: React.FC<{ value: number }> = ({ value }) => (
+  <span className="relative inline-flex items-center justify-end overflow-hidden h-[1.2em] min-w-[1.6em] tabular-nums">
+    <AnimatePresence mode="popLayout" initial={false}>
+      <motion.span
+        key={value}
+        initial={{ y: '75%', opacity: 0 }}
+        animate={{ y: '0%', opacity: 1 }}
+        exit={{ y: '-75%', opacity: 0 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+        className="inline-block leading-none"
+      >
+        {value}
+      </motion.span>
+    </AnimatePresence>
+  </span>
+);
 
 export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
   dashboard,
@@ -24,6 +124,15 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
   );
   const [fullscreenBlocked, setFullscreenBlocked] = useState(false);
+
+  // Antrean 1 nama peserta yang baru saja hadir (tampil bergantian 2 detik lalu hilang)
+  const [activeSpotlight, setActiveSpotlight] = useState<RecentAttendee | null>(null);
+  const spotlightQueueRef = useRef<RecentAttendee[]>([]);
+  const isShowingSpotlightRef = useRef<boolean>(false);
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const seededSessionRef = useRef<string>('');
+  const spotlightHoldTimerRef = useRef<number | null>(null);
+  const spotlightGapTimerRef = useRef<number | null>(null);
 
   // Tentukan sesi/pleno yang dipilih admin untuk tampil di /layar
   const displayedSesiName = config.layar_sesi || config.sesi_aktif;
@@ -60,9 +169,77 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     return dashboard.rekap_departemen || [];
   }, [dashboard.rekap_departemen_per_sesi, dashboard.rekap_departemen, displayedSesiName]);
 
-  const isDisplayedSessionActive = displayedSesiName === config.sesi_aktif;
+  const isDisplayedSessionActive = Boolean(
+    displayedRecap.aktif || displayedSesiName === config.sesi_aktif
+  );
 
-  // Hitung sisa waktu sesi aktif
+  // Proses antrean spotlight satu per satu: masing-masing tampil tepat 2 detik lalu keluar halus
+  const processSpotlightQueue = useCallback(() => {
+    if (isShowingSpotlightRef.current) return;
+    const next = spotlightQueueRef.current.shift();
+    if (!next) return;
+
+    isShowingSpotlightRef.current = true;
+    setActiveSpotlight(next);
+
+    spotlightHoldTimerRef.current = window.setTimeout(() => {
+      setActiveSpotlight(null);
+      spotlightGapTimerRef.current = window.setTimeout(() => {
+        isShowingSpotlightRef.current = false;
+        processSpotlightQueue();
+      }, 280);
+    }, 2000);
+  }, []);
+
+  // Bersihkan timer spotlight saat unmount
+  useEffect(() => {
+    return () => {
+      if (spotlightHoldTimerRef.current !== null) {
+        window.clearTimeout(spotlightHoldTimerRef.current);
+      }
+      if (spotlightGapTimerRef.current !== null) {
+        window.clearTimeout(spotlightGapTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Deteksi peserta yang baru saja daftar pada sesi yang tampil di layar
+  useEffect(() => {
+    const matching = (dashboard.recent_attendees || []).filter(
+      (item) => item.sesi === displayedSesiName
+    );
+
+    if (seededSessionRef.current !== displayedSesiName) {
+      // Seed awal saat pertama buka atau admin mengganti sesi layar
+      seededSessionRef.current = displayedSesiName;
+      seenIdsRef.current = new Set(matching.map((m) => m.id_presensi));
+      spotlightQueueRef.current = [];
+      if (spotlightHoldTimerRef.current !== null) {
+        window.clearTimeout(spotlightHoldTimerRef.current);
+      }
+      if (spotlightGapTimerRef.current !== null) {
+        window.clearTimeout(spotlightGapTimerRef.current);
+      }
+      isShowingSpotlightRef.current = false;
+      setActiveSpotlight(null);
+      return;
+    }
+
+    // Cari peserta yang belum pernah ditampilkan (urutkan dari yang lebih dulu masuk)
+    const newlyArrived = matching
+      .filter((item) => !seenIdsRef.current.has(item.id_presensi))
+      .reverse();
+
+    if (newlyArrived.length > 0) {
+      newlyArrived.forEach((item) => {
+        seenIdsRef.current.add(item.id_presensi);
+        spotlightQueueRef.current.push(item);
+      });
+      processSpotlightQueue();
+    }
+  }, [dashboard.recent_attendees, displayedSesiName, processSpotlightQueue]);
+
+  // Hitung sisa waktu sesi aktif setiap detik
   useEffect(() => {
     const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(tick);
@@ -73,10 +250,13 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
     [config.sesi_berakhir_iso, nowMs]
   );
 
-  // Auto-polling data kehadiran setiap 8 detik
+  // Realtime polling setiap 1 detik (berantai non-overlapping agar stabil & responsif)
   useEffect(() => {
     let active = true;
-    const poll = async () => {
+    let timerId: number | null = null;
+
+    const pollLoop = async () => {
+      if (!active) return;
       try {
         const fresh = await fetchDashboardData();
         if (active) {
@@ -84,16 +264,24 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
         }
       } catch {
         // Pertahankan data terakhir saat gangguan koneksi sementara
+      } finally {
+        if (active) {
+          timerId = window.setTimeout(() => {
+            void pollLoop();
+          }, 1000);
+        }
       }
     };
 
-    const interval = window.setInterval(() => {
-      void poll();
-    }, 8000);
+    timerId = window.setTimeout(() => {
+      void pollLoop();
+    }, 1000);
 
     return () => {
       active = false;
-      window.clearInterval(interval);
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [onDashboardUpdate]);
 
@@ -206,10 +394,10 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
       <div className="h-2 w-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] shrink-0" />
 
       {/* Kontainer Full-Screen 16:9 Landscape (Tanpa Scroll, Selalu Kiri-Kanan) */}
-      <div className="flex-1 w-full h-full px-[3vw] py-[2.4vh] flex flex-col gap-[2vh] min-h-0">
+      <div className="flex-1 w-full h-full px-[2.6vw] py-[2vh] flex flex-col gap-[1.8vh] min-h-0">
         {/* 1. BARIS HEADER LANDSCAPE: LOGO + NAMA KEGIATAN + NAMA PLENO + WAKTU */}
-        <header className="flex items-center justify-between gap-[2vw] pb-[1.8vh] border-b-2 border-[#E2EEF2] shrink-0">
-          <div className="flex items-center gap-[1.4vw] min-w-0">
+        <header className="flex items-center justify-between gap-[2vw] pb-[1.5vh] border-b-2 border-[#E2EEF2] shrink-0">
+          <div className="flex items-center gap-[1.3vw] min-w-0">
             <BrandLogo logoUrl={config.logo_url} alt={config.nama_kegiatan} size="md" />
             <div className="min-w-0">
               <p className="text-[clamp(0.65rem,1.25vh,0.85rem)] font-extrabold tracking-[0.14em] uppercase text-[#0F7B8E] truncate">
@@ -221,8 +409,8 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-[1.4vw] shrink-0 max-w-[48%]">
-            <div className="rounded-xl bg-[#FFF7ED] border-2 border-[#FDBA74] px-[1.4vw] py-[1vh] text-right min-w-0">
+          <div className="flex items-center gap-[1.2vw] shrink-0 max-w-[48%]">
+            <div className="rounded-xl bg-[#FFF7ED] border-2 border-[#FDBA74] px-[1.3vw] py-[0.9vh] text-right min-w-0">
               <p className="text-[clamp(0.55rem,1.1vh,0.72rem)] font-extrabold uppercase tracking-[0.14em] text-[#EA580C]">
                 SESI / PLENO
               </p>
@@ -231,14 +419,14 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
               </p>
             </div>
 
-            {isDisplayedSessionActive ? (
-              <div className="rounded-xl bg-[#F4FAFC] border-2 border-[#D4E7EE] px-[1.2vw] py-[1vh] text-right shrink-0">
+            {isDisplayedSessionActive && !countdown.isExpired ? (
+              <div className="rounded-xl bg-[#F4FAFC] border-2 border-[#D4E7EE] px-[1.1vw] py-[0.9vh] text-right shrink-0">
                 <p className="text-[clamp(0.55rem,1.1vh,0.72rem)] font-bold uppercase tracking-wider text-[#567682] flex items-center justify-end gap-1">
                   <Clock className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
-                  <span>{countdown.isExpired ? 'Selesai' : 'Sisa Waktu'}</span>
+                  <span>Sisa Waktu</span>
                 </p>
                 <p
-                  className={`tabular-nums text-[clamp(1.1rem,2.6vh,1.8rem)] font-black leading-none mt-1 ${
+                  className={`tabular-nums text-[clamp(1.1rem,2.5vh,1.75rem)] font-black leading-none mt-1 ${
                     countdown.isCritical
                       ? 'text-red-600'
                       : countdown.isWarning
@@ -253,57 +441,58 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
           </div>
         </header>
 
-        {/* 2. BODY UTAMA 16:9 LANDSCAPE: KIRI = QR & LINK | KANAN = ANGKA TOTAL BESAR + REKAP SINGKATAN DEPARTEMEN */}
-        <main className="flex-1 grid grid-cols-12 gap-[2.8vw] items-stretch min-h-0">
-          {/* KIRI (5 KOLOM): BARCODE / QR CODE BESAR + ALAMAT LINK */}
-          <section className="col-span-5 flex flex-col items-center justify-center text-center gap-[2.2vh] min-h-0">
-            <div className="bg-white p-[1.8vh] rounded-3xl border-[3px] border-[#0F7B8E] shadow-sm inline-flex items-center justify-center">
+        {/* 2. BODY UTAMA 16:9 LANDSCAPE: KIRI = QR LEBIH BESAR & LINK | KANAN = ANGKA TOTAL SUPER BESAR + SPOTLIGHT 2 DETIK + SINGKATAN DEPARTEMEN */}
+        <main className="flex-1 grid grid-cols-12 gap-[2.4vw] items-stretch min-h-0">
+          {/* KIRI (5 KOLOM): BARCODE / QR CODE LEBIH BESAR + ALAMAT LINK */}
+          <section className="col-span-5 flex flex-col items-center justify-center text-center gap-[1.8vh] min-h-0">
+            <div className="bg-white p-[1.5vh] rounded-3xl border-[3px] border-[#0F7B8E] shadow-sm inline-flex items-center justify-center">
               {customBarcodeSrc ? (
                 <img
                   src={customBarcodeSrc}
                   alt="Barcode Daftar Hadir"
                   referrerPolicy="no-referrer"
-                  className="w-[min(46vh,29vw)] h-[min(46vh,29vw)] object-contain"
+                  className="w-[min(56vh,34vw)] h-[min(56vh,34vw)] object-contain"
                 />
               ) : (
                 <QRCodeSVG
                   value={qrTargetUrl}
-                  size={360}
+                  size={480}
                   level="M"
                   bgColor="#FFFFFF"
                   fgColor="#0F2C35"
-                  className="w-[min(46vh,29vw)] h-[min(46vh,29vw)]"
+                  className="w-[min(56vh,34vw)] h-[min(56vh,34vw)]"
                 />
               )}
             </div>
 
-            <div className="w-full space-y-[0.8vh]">
-              <p className="text-[clamp(0.65rem,1.3vh,0.85rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
+            <div className="w-full space-y-[0.7vh]">
+              <p className="text-[clamp(0.62rem,1.25vh,0.82rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
                 SCAN BARCODE ATAU BUKA LINK
               </p>
-              <div className="rounded-2xl bg-[#F2FAFC] border-2 border-[#0F7B8E]/40 px-[1.4vw] py-[1.4vh]">
-                <p className="text-[clamp(1rem,2.4vw,2rem)] font-black text-[#0F7B8E] tracking-tight break-all leading-tight">
+              <div className="rounded-2xl bg-[#F2FAFC] border-2 border-[#0F7B8E]/40 px-[1.2vw] py-[1.2vh]">
+                <p className="text-[clamp(0.95rem,2.25vw,1.9rem)] font-black text-[#0F7B8E] tracking-tight break-all leading-tight">
                   {displayedLinkText}
                 </p>
               </div>
             </div>
           </section>
 
-          {/* KANAN (7 KOLOM): ANGKA TOTAL BESAR DI ATAS + REKAP SINGKATAN DEPARTEMEN KECIL DI BAWAH */}
-          <section className="col-span-7 flex flex-col justify-between gap-[2vh] min-h-0">
-            {/* Kartu Utama Total Hadir (Angka Sangat Besar & Rata Tengah) */}
-            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2.4vw] py-[2.2vh] flex flex-col items-center justify-center text-center gap-[1.4vh] min-h-0">
-              <div className="inline-flex items-center justify-center gap-2 text-[clamp(0.8rem,1.7vh,1.1rem)] font-extrabold uppercase tracking-[0.16em] text-[#0F7B8E]">
+          {/* KANAN (7 KOLOM): ANGKA TOTAL SUPER BESAR + PROGRES + SPOTLIGHT 2 DETIK DI ATAS | REKAP SINGKATAN DEPARTEMEN KECIL DI BAWAH */}
+          <section className="col-span-7 flex flex-col justify-between gap-[1.6vh] min-h-0">
+            {/* Kartu Utama Total Hadir (Angka Super Besar, Rata Tengah, Transisi Odometer Halus) */}
+            <div className="flex-1 rounded-3xl bg-[#F7FBFC] border-2 border-[#D4E7EE] px-[2.2vw] py-[1.8vh] flex flex-col items-center justify-center text-center gap-[1.1vh] min-h-0">
+              <div className="inline-flex items-center justify-center gap-2 text-[clamp(0.78rem,1.65vh,1.08rem)] font-extrabold uppercase tracking-[0.16em] text-[#0F7B8E]">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-live-dot" />
                 <Users className="w-5 h-5 shrink-0" />
                 <span>TOTAL PESERTA HADIR</span>
               </div>
 
               <div className="w-full flex flex-col items-center justify-center">
-                <span className="tabular-nums text-[clamp(5.5rem,21vh,13.5rem)] font-black leading-[0.86] tracking-tight text-[#0F2C35] text-center">
-                  {displayedRecap.hadir_valid}
-                </span>
-                <p className="tabular-nums text-[clamp(1.05rem,2.4vh,1.7rem)] font-extrabold text-[#567682] mt-[1.2vh]">
+                <AnimatedOdometerNumber
+                  value={displayedRecap.hadir_valid}
+                  className="text-[clamp(6.8rem,25vh,16rem)] font-black leading-[0.84] tracking-tight text-[#0F2C35] text-center"
+                />
+                <p className="tabular-nums text-[clamp(1rem,2.25vh,1.6rem)] font-extrabold text-[#567682] mt-[0.9vh]">
                   dari <span className="text-[#0F2C35]">{displayedRecap.total_terdaftar}</span>{' '}
                   Peserta{' '}
                   <span className="text-[#B5CED7] mx-1.5" aria-hidden="true">
@@ -315,31 +504,57 @@ export const ProjectorDashboard: React.FC<ProjectorDashboardProps> = ({
                 </p>
               </div>
 
-              <div className="w-full max-w-[92%] h-[1.8vh] min-h-[12px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5 mt-[0.4vh]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316] transition-all duration-700"
-                  style={{ width: `${Math.min(100, displayedRecap.persentase)}%` }}
+              {/* Garis Progres */}
+              <div className="w-full max-w-[92%] h-[1.6vh] min-h-[11px] rounded-full bg-[#E1EEF2] overflow-hidden p-0.5 mt-[0.2vh]">
+                <motion.div
+                  className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0F7B8E] to-[#F97316]"
+                  animate={{ width: `${Math.min(100, displayedRecap.persentase)}%` }}
+                  transition={{ type: 'spring', stiffness: 120, damping: 20 }}
                 />
+              </div>
+
+              {/* Spotlight 1 Nama Peserta yang Baru Saja Hadir (Tampil 2 Detik, Bergantian 1-per-1) */}
+              <div className="w-full max-w-[92%] h-[5.4vh] min-h-[42px] flex items-center justify-center overflow-hidden">
+                <AnimatePresence mode="wait">
+                  {activeSpotlight ? (
+                    <motion.div
+                      key={activeSpotlight.id_presensi}
+                      initial={{ opacity: 0, y: 18, scale: 0.94 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -16, scale: 0.96 }}
+                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      className="inline-flex items-center justify-center gap-2.5 max-w-full px-4 py-1.5 rounded-2xl bg-emerald-50 border border-emerald-300 shadow-sm"
+                    >
+                      <UserCheck className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 shrink-0" />
+                      <span className="text-[clamp(0.75rem,1.65vh,1.1rem)] font-black text-[#0F2C35] tracking-wide truncate">
+                        {activeSpotlight.nama_lengkap}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-[#0F7B8E] text-white text-[clamp(0.6rem,1.2vh,0.78rem)] font-extrabold tracking-wider shrink-0">
+                        {activeSpotlight.singkatan}
+                      </span>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
             </div>
 
             {/* Rekap Per Departemen (Singkatan Saja, Ukuran Kecil & Rapi) */}
             {displayedDeptRecaps.length > 0 ? (
-              <div className="rounded-2xl bg-white border-2 border-[#E2EEF2] px-[1.6vw] py-[1.6vh] space-y-[1.2vh] shrink-0">
-                <p className="text-[clamp(0.6rem,1.2vh,0.78rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
+              <div className="rounded-2xl bg-white border-2 border-[#E2EEF2] px-[1.4vw] py-[1.3vh] space-y-[0.9vh] shrink-0">
+                <p className="text-[clamp(0.58rem,1.15vh,0.76rem)] font-extrabold uppercase tracking-[0.14em] text-[#567682]">
                   KEHADIRAN PER DEPARTEMEN
                 </p>
-                <div className={`grid ${deptGridColsClass} gap-[0.9vw]`}>
+                <div className={`grid ${deptGridColsClass} gap-[0.8vw]`}>
                   {displayedDeptRecaps.map((dept) => (
                     <div
                       key={dept.departemen}
-                      className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] px-[0.9vw] py-[0.9vh] flex items-center justify-between gap-2 min-w-0"
+                      className="rounded-xl bg-[#F7FBFC] border border-[#DCEBF0] px-[0.85vw] py-[0.75vh] flex items-center justify-between gap-2 min-w-0"
                     >
-                      <span className="text-[clamp(0.65rem,1.35vh,0.88rem)] font-extrabold text-[#0F7B8E] tracking-wide truncate">
+                      <span className="text-[clamp(0.62rem,1.3vh,0.85rem)] font-extrabold text-[#0F7B8E] tracking-wide truncate">
                         {dept.singkatan}
                       </span>
-                      <span className="tabular-nums text-[clamp(0.95rem,2.1vh,1.35rem)] font-black text-[#0F2C35] shrink-0">
-                        {dept.hadir}
+                      <span className="text-[clamp(0.95rem,2vh,1.3rem)] font-black text-[#0F2C35] shrink-0">
+                        <AnimatedMiniCount value={dept.hadir} />
                       </span>
                     </div>
                   ))}

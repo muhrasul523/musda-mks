@@ -115,11 +115,7 @@ export function normalizeWhatsApp(input: string): string {
 }
 
 export function formatWhatsAppDisplay(input: string): string {
-  const norm = normalizeWhatsApp(input);
-  if (norm.startsWith('62')) {
-    return `0${norm.slice(2)}`;
-  }
-  return norm;
+  return normalizeWhatsApp(input);
 }
 
 export interface CountdownParts {

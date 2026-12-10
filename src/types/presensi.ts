@@ -2,6 +2,7 @@ export interface SessionDefinition {
   nama: string;
   waktu?: string;
   durasi_menit: number;
+  aktif: boolean;
 }
 
 export interface DepartmentDefinition {
@@ -45,6 +46,15 @@ export interface DepartmentRecap {
   persentase: number;
 }
 
+export interface RecentAttendee {
+  id_presensi: string;
+  nama_lengkap: string;
+  departemen: string;
+  singkatan: string;
+  sesi: string;
+  timestamp: string;
+}
+
 export interface DashboardData {
   config: EventConfig;
   total_terdaftar: number;
@@ -55,6 +65,7 @@ export interface DashboardData {
   rekap_sesi: SessionRecap[];
   rekap_departemen: DepartmentRecap[];
   rekap_departemen_per_sesi: Record<string, DepartmentRecap[]>;
+  recent_attendees: RecentAttendee[];
   sparkline: number[];
   server_time: string;
 }

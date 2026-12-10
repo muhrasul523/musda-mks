@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
 import { DashboardData } from './types/presensi';
 import { fetchDashboardData } from './services/presensiApi';
 import { updateDocumentFavicon } from './utils/device';
@@ -7,6 +8,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ParticipantView } from './components/ParticipantView';
 import { ProjectorDashboard } from './components/ProjectorDashboard';
 import { AdminPage } from './components/AdminPage';
+import { ScrambleSplashLoader } from './components/ScrambleSplashLoader';
 
 type AppRoute = 'participant' | 'admin' | 'projector';
 
@@ -44,9 +46,14 @@ function PresensiAppShell() {
   const [route, setRoute] = useState<AppRoute>(detectRouteFromWindow);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [splashDecoded, setSplashDecoded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cacheVersion, setCacheVersion] = useState(0);
   const lastNonProjectorRouteRef = useRef<'participant' | 'admin'>('participant');
+
+  const handleSplashDecodeComplete = useCallback(() => {
+    setSplashDecoded(true);
+  }, []);
 
   const loadDashboard = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -88,12 +95,12 @@ function PresensiAppShell() {
     }
   }, []);
 
-  // Pembaruan ringan setiap 20 detik di halaman peserta
+  // Pembaruan ringan setiap 15 detik di halaman peserta
   useEffect(() => {
     if (route !== 'participant') return;
     const timer = window.setInterval(() => {
       void loadDashboard(false);
-    }, 20000);
+    }, 15000);
     return () => window.clearInterval(timer);
   }, [route, loadDashboard]);
 
@@ -148,64 +155,59 @@ function PresensiAppShell() {
     [route]
   );
 
-  if (loading && !dashboard) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 gap-3 text-center">
-        <Loader2 className="w-8 h-8 text-[#0F7B8E] animate-spin" />
-        <p className="text-sm font-bold text-[#0F2C35]">Memuat halaman...</p>
-      </div>
-    );
-  }
-
-  if (loadError && !dashboard) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="bento-card-elevated rounded-2xl max-w-md w-full p-6 text-center space-y-4">
-          <h1 className="text-base font-extrabold text-[#0F2C35]">Halaman Belum Dapat Dimuat</h1>
-          <p className="text-xs text-[#567682] leading-relaxed">{loadError}</p>
-          <button
-            type="button"
-            onClick={() => void loadDashboard(true)}
-            className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <RefreshCw className="w-4 h-4 shrink-0" />
-            <span>Coba Muat Ulang</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!dashboard) return null;
-
-  if (route === 'admin') {
-    return (
-      <AdminPage
-        dashboard={dashboard}
-        onDashboardUpdate={setDashboard}
-        onGoPublic={() => navigateTo('participant')}
-        onOpenProjector={() => navigateTo('projector')}
-        onLocalCacheCleared={() => setCacheVersion((v) => v + 1)}
-      />
-    );
-  }
-
-  if (route === 'projector') {
-    return (
-      <ProjectorDashboard
-        dashboard={dashboard}
-        onDashboardUpdate={setDashboard}
-        onExitProjector={() => navigateTo(lastNonProjectorRouteRef.current)}
-      />
-    );
-  }
+  const showSplash = !splashDecoded || (loading && !dashboard && !loadError);
 
   return (
-    <ParticipantView
-      dashboard={dashboard}
-      onDashboardUpdate={setDashboard}
-      cacheVersion={cacheVersion}
-    />
+    <>
+      <AnimatePresence>
+        {showSplash ? (
+          <ScrambleSplashLoader
+            logoUrl={dashboard?.config.logo_url}
+            onDecodeComplete={handleSplashDecodeComplete}
+            stillLoadingData={loading && !dashboard}
+          />
+        ) : null}
+      </AnimatePresence>
+
+      {loadError && !dashboard ? (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="bento-card-elevated rounded-2xl max-w-md w-full p-6 text-center space-y-4">
+            <h1 className="text-base font-extrabold text-[#0F2C35]">Halaman Belum Dapat Dimuat</h1>
+            <p className="text-xs text-[#567682] leading-relaxed">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void loadDashboard(true)}
+              className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#0F7B8E] to-[#10B981] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4 shrink-0" />
+              <span>Coba Muat Ulang</span>
+            </button>
+          </div>
+        </div>
+      ) : dashboard ? (
+        route === 'admin' ? (
+          <AdminPage
+            dashboard={dashboard}
+            onDashboardUpdate={setDashboard}
+            onGoPublic={() => navigateTo('participant')}
+            onOpenProjector={() => navigateTo('projector')}
+            onLocalCacheCleared={() => setCacheVersion((v) => v + 1)}
+          />
+        ) : route === 'projector' ? (
+          <ProjectorDashboard
+            dashboard={dashboard}
+            onDashboardUpdate={setDashboard}
+            onExitProjector={() => navigateTo(lastNonProjectorRouteRef.current)}
+          />
+        ) : (
+          <ParticipantView
+            dashboard={dashboard}
+            onDashboardUpdate={setDashboard}
+            cacheVersion={cacheVersion}
+          />
+        )
+      ) : null}
+    </>
   );
 }
 
